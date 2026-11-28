@@ -1,0 +1,28 @@
+# Local Supabase Postgres for Shiftwork development.
+#
+# Swap in `supabase start` (Supabase CLI exposes Postgres on 54322 by default)
+# or a hosted Supabase Postgres instance by updating SPRING_DATASOURCE_URL
+# (from your Supabase DATABASE_URL) and credentials in your local .env.
+
+services:
+  postgres:
+    image: supabase/postgres:17.12.0.005
+    container_name: shiftwork-postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-54322}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-shiftwork}
+      POSTGRES_USER: ${POSTGRES_USER:-supabase_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - shiftwork_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-supabase_admin} -d ${POSTGRES_DB:-shiftwork} -h localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  shiftwork_pgdata:

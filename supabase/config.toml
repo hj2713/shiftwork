@@ -1,0 +1,23 @@
+project_id = "shiftwork-auth"
+
+[api]
+enabled = true
+port = 54321
+
+[db]
+# Keep the existing Shiftwork Compose database on 54322.
+port = 54332
+
+[inbucket]
+enabled = true
+port = 54324
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+signing_keys_path = "./signing_keys.json"
+enable_anonymous_sign_ins = false
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true

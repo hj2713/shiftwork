@@ -1,0 +1,52 @@
+# Environment files (never commit secrets)
+.env
+.env.local
+.env.*.local
+supabase/signing_keys.json
+supabase/.temp/
+
+# Java / Maven / Gradle
+target/
+build/
+.gradle/
+*.jar
+*.war
+*.ear
+*.class
+hs_err_pid*
+replay_pid*
+!**/src/main/**/target/
+!**/src/test/**/target/
+!**/src/main/**/build/
+!**/src/test/**/build/
+!backend/gradle/wrapper/gradle-wrapper.jar
+
+# Node / Vite (ui/)
+ui/node_modules/
+ui/dist/
+ui/dist-ssr/
+ui/.vite/
+*.local
+
+# Local runtime & storage data
+data/
+logs/
+*.log
+
+# IDE & OS
+.DS_Store
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache
+
+# Local development service state and logs
+.run/

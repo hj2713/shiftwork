@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: shiftwork-backend
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:54322/shiftwork}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:postgres}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jooq:
+    sql-dialect: POSTGRES
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${SHIFTWORK_AUTH_ISSUER_URI:http://127.0.0.1:54321/auth/v1}
+          jwk-set-uri: ${SHIFTWORK_AUTH_ISSUER_URI:http://127.0.0.1:54321/auth/v1}/.well-known/jwks.json
+          audiences: authenticated
+          jws-algorithms: ES256,RS256
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
+shiftwork:
+  storage-dir: ${SHIFTWORK_STORAGE_DIR:./data/storage}

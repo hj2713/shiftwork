@@ -1,38 +1,28 @@
-# Shiftwork — Paperclip Learning Replica
+# Shiftwork
 
-An independent personal learning project that recreates Paperclip's product: managing companies of AI agents through goals, organization structure, tasks, execution, approvals, budgets, and visible results.
+Shiftwork is a web app for keeping a side project moving when the work is spread across AI chats. It gives you one place to see what's planned, who's working on it, what got done, and where to pick up next.
 
-**Current phase: product study and planning. No application implementation. The replacement tech stack will be discussed next.**
+## How it works
 
-The previous corporate employee-assistant direction is superseded. We are targeting Paperclip's use cases and capabilities, implemented incrementally in a different stack. A smaller first milestone is a learning sequence, not a different product.
+1. Click **New company** to create a private workspace for one project. Give it a name and a goal.
+2. Add agents such as Researcher or Writer. Give each one a job and choose a supported connection to an AI account you already use. The agent page shows each role's assignments, results, and blockers.
+3. Create and assign tasks. Start them yourself or schedule them. Keep progress, discussion, and results on the task.
+4. Save plans and decisions as company documents so future tasks can use them.
 
-## Read in This Order
+Paperclip is a reference for company, agent, and task management. Shiftwork's focus is helping people manage their own projects and use the AI accounts they already have. They will open it in a browser and return to their work from another device.
 
-1. [Mission and goals](VISION.md)
-2. [Quick start to the product and learning plan](docs/planning/LEARNING-PLAN.md)
-3. [What Paperclip solves and has achieved](docs/planning/PRODUCT.md)
-4. [Feature parity inventory](docs/planning/FEATURES.md)
-5. [Upstream roadmap: available, partial, and planned](docs/planning/UPSTREAM-ROADMAP.md)
-6. [Core concepts and behavior](docs/planning/FOUNDATIONS.md)
-7. [Source baseline and discrepancies](docs/reference/PAPERCLIP-BASELINE.md)
+## First release
 
-## Product Requirements
+The company creator signs in with Google and is the only person who can access that workspace. Invitations and team roles come later. With an officially supported connection, agents can write answers, publish or edit company documents, and assign work to other active agents in the same company. File and repository actions can come later.
 
-- [PRD-001: Companies, agents, and operator workspace](docs/prds/PRD-001-company-agent-control.md)
-- [PRD-002: Tasks, execution, and governance](docs/prds/PRD-002-task-execution-governance.md)
-- [PRD-003: Collaboration and ecosystem](docs/prds/PRD-003-collaboration-ecosystem.md)
+We'll start with whichever provider officially supports running work from the hosted app through a user's subscription. If a connection is unavailable, the owner can take a task to their usual AI app and bring the result back. Scheduled runs stay queued until a connection is available.
 
-These are parts of the same product, not competing startup ideas. Requirement IDs map back to the feature inventory.
+## What to read next
 
-## Project Management
+| If you want to know… | Read |
+| --- | --- |
+| What's built, what comes next, and what's still open | [Project status](docs/planning/STATUS.md) |
+| How to open the browser app and configure Google sign-in | [Browser app guide](ui/README.md) |
+| How the backend works, why we're using Spring Boot, and how Google sign-in and storage fit together | [Backend guide](backend/README.md) |
 
-[Status](docs/planning/STATUS.md) · [Decisions](docs/planning/DECISIONS.md) · [Deferred stack discussion](docs/planning/STACK-OPTIONS.md) · [Setup plan](docs/planning/SETUP-PLAN.md) · [Development workflow](docs/planning/DEVELOPMENT-WORKFLOW.md)
-
-## Reference
-
-Upstream: [paperclipai/paperclip](https://github.com/paperclipai/paperclip).
-Source baseline: upstream revision **8ce422e45d0c47ede1c8ea905575b93879c1854b**, found in the existing local checkout's origin/master reference. Public docs were checked on **2026-11-24**. This is a pinned study target, not a claim that the remote branch stops changing.
-
-Paperclip remains the upstream project; Shiftwork is an independent learning implementation. Source attribution and version caveats are in the baseline document.
-
-Previous planning is preserved in [the superseded archive](docs/archive/enterprise-workforce-2026-11-23/README.md) and must not guide current implementation.
+For implementation, use the [product requirements](docs/index.html#prd-heading) and [decision record](docs/planning/DECISIONS.md).

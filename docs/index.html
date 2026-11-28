@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shiftwork progress</title>
+  <style>
+    :root { color-scheme: light dark; font: 100%/1.55 system-ui, sans-serif; }
+    body { margin: 0; color: #202922; background: #f5f7f2; }
+    .wrap { max-width: 60rem; margin: auto; padding: 0 1.3rem; }
+    header { background: #183d32; color: #fff; padding: 2.5rem 0 2rem; }
+    h1, h2, h3 { line-height: 1.2; }
+    h1 { font-size: clamp(2.1rem, 5vw, 3.2rem); margin: 0; }
+    h2 { font-size: 1.4rem; margin: 0 0 .7rem; }
+    h3 { font-size: 1.05rem; margin: .8rem 0 .25rem; }
+    p { margin: .45rem 0 .75rem; }
+    ul, ol { padding-inline-start: 1.4rem; }
+    li + li { margin-top: .25rem; }
+    a { color: #136445; text-underline-offset: .18em; }
+    header a { color: #e0f9d4; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+    main { padding-block: 1.5rem 3rem; }
+    section { margin-top: 1.5rem; }
+    .status, details.panel { background: #fff; border: 1px solid #cdd8ce; border-radius: .65rem; padding: 1.15rem; }
+    .status { border-inline-start: .3rem solid #26774f; }
+    .status p:last-child { margin-bottom: 0; }
+    summary { cursor: pointer; font-weight: 650; }
+    details.panel + details.panel { margin-top: .65rem; }
+    .entries > details, .entries > article { padding: .55rem 0; border-top: 1px solid #cdd8ce; }
+    .entries > :last-child { padding-bottom: 0; }
+    .entry-body { padding-inline-start: .85rem; }
+    .filters, .actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end; margin: .8rem 0; }
+    .filters label { display: grid; gap: .2rem; }
+    input, select, button { font: inherit; border-radius: .35rem; border: 1px solid #85978a; color: inherit; background: transparent; padding: .2rem .45rem; }
+    button { cursor: pointer; }
+    .muted { color: #4c5d51; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #14221b; color: #f0f6ee; }
+      .status, details.panel { background: #1d3026; }
+      .status, details.panel, .entries > details, .entries > article { border-color: #445c4d; }
+      a { color: #b2e5be; }
+      .muted { color: #c0d2c5; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>Shiftwork progress</h1>
+      <p>Run a side project with the AI services you already use.</p>
+      <nav aria-label="Project docs">
+        <a href="../README.md">Start here</a>
+        <a href="planning/STATUS.md">Project status</a>
+        <a href="../backend/README.md">Backend guide</a>
+        <a href="guides/AI-CONNECTIONS.md">AI connections</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="status" id="panel-overview" aria-labelledby="status-heading">
+      <h2 id="status-heading">Where we are</h2>
+      <p><strong>Stage 1 is underway.</strong> The backend checks Supabase sessions and lets signed-in owners create, list, open, and update private companies with workspace overview counts.</p>
+      <p>All 21 backend tests passed from the shared test suite, including four company controller tests and seven integration tests with Docker-backed PostgreSQL. Chrome verified the sign-in screen and profile handoff to Spring Boot with a local test issuer. Live Google sign-in through hosted Supabase still needs a browser check.</p>
+      <p><a href="planning/STATUS.md">Full status and next steps</a> · <a href="doubts/choices/004-agent-communication-and-context.md">Research on agent handoffs and context</a></p>
+    </section>
+
+    <section aria-labelledby="prd-heading">
+      <h2 id="prd-heading">What we are building</h2>
+      <ol>
+        <li><a href="prds/PRD-001-company-agent-control.md">Companies and agents</a>. Create a private workspace and manage its people and AI roles.</li>
+        <li><a href="prds/PRD-002-task-execution-governance.md">Tasks, runs, and project docs</a>. Assign work and keep its results, decisions, and notes together.</li>
+        <li><a href="prds/PRD-003-collaboration-ecosystem.md">AI connections and teamwork</a>. Connect supported accounts so agents can work from the cloud.</li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="details-heading">
+      <h2 id="details-heading">Planning details</h2>
+      <details class="panel" id="panel-stages">
+        <summary>Build order</summary>
+        <ul id="stages"></ul>
+        <p><a href="planning/STATUS.md#build-order">Build order in project status</a></p>
+      </details>
+      <details class="panel" id="panel-lanes">
+        <summary>Work that can run in parallel</summary>
+        <div class="entries" id="lanes"></div>
+        <p id="copy-status" aria-live="polite"></p>
+      </details>
+      <details class="panel" id="panel-prds">
+        <summary>Requirements and acceptance checks</summary>
+        <div class="filters">
+          <label>Search requirements <input id="requirement-search" type="search" placeholder="e.g. ORG-01 or company"></label>
+          <label>PRD
+            <select id="prd-filter">
+              <option value="">All</option>
+              <option>PRD-001</option><option>PRD-002</option><option>PRD-003</option>
+            </select>
+          </label>
+          <label>Status
+            <select id="status-filter"><option value="">All</option></select>
+          </label>
+        </div>
+        <p id="requirement-count" class="muted" aria-live="polite"></p>
+        <div class="entries" id="requirements"></div>
+        <p class="muted">Planning edits are saved in this browser.</p>
+        <div class="actions">
+          <button id="export" type="button">Export status as Markdown</button>
+          <button id="reset" type="button">Reset browser edits</button>
+        </div>
+      </details>
+      <details class="panel" id="panel-features">
+        <summary>Feature list from the PRDs and Paperclip study</summary>
+        <div class="entries" id="features"></div>
+        <p><a href="planning/FEATURES.md">Feature list</a></p>
+      </details>
+      <details class="panel" id="panel-decisions">
+        <summary>Decisions and earlier plans</summary>
+        <div class="entries" id="decisions"></div>
+        <p><a href="planning/DECISIONS.md">Decision record</a> · <a href="planning/DECISIONS.md#choice-notes">Choice notes and tradeoffs</a></p>
+      </details>
+      <noscript><p>The planning details are also available in the linked Markdown docs.</p></noscript>
+    </section>
+  </main>
+  <script>
+    const SHIFTWORK_DATA = {
+  "requirements": [
+    {
+      "id": "ORG-01",
+      "prd": "PRD-001",
+      "group": "First workflow",
+      "title": "Use New company to create and name a private workspace. Switch between the companies you own.",
+      "acceptance": "The creator becomes the owner when the company is saved. Switching companies opens the right workspace. A user outside the company cannot open it.",
+      "status": "in_progress"
+    },
+    {
+      "id": "ORG-02",
+      "prd": "PRD-001",
+      "group": "First workflow",
+      "title": "Add, edit, and pause an agent. Give it a name and description, then choose a supported connection when it is ready to work.",
+      "acceptance": "The agent’s setup survives a reload. A missing or disconnected account is visible. A paused agent starts no new work.",
+      "status": "todo"
+    },
+    {
+      "id": "ORG-03",
+      "prd": "PRD-001",
+      "group": "Later",
+      "title": "Add optional reporting relationships for teams that need them.",
+      "acceptance": "A user can see who reports to whom. The app rejects a loop in the reporting chain.",
+      "status": "todo"
+    },
+    {
+      "id": "ORG-04",
+      "prd": "PRD-001",
+      "group": "First workflow",
+      "title": "Describe the company’s goal and show that goal with its tasks.",
+      "acceptance": "A person opening a task can see what project it belongs to and why the work matters.",
+      "status": "in_progress"
+    },
+    {
+      "id": "ORG-05",
+      "prd": "PRD-001",
+      "group": "First workflow",
+      "title": "Show the company’s tasks, agent activity, and recent results.",
+      "acceptance": "The overview matches what was saved in the task and work history.",
+      "status": "in_progress"
+    },
+    {
+      "id": "ORG-06",
+      "prd": "PRD-001",
+      "group": "Later",
+      "title": "Let owners choose which decisions, such as activating an agent, need approval.",
+      "acceptance": "When approval is enabled, the change waits for an authorized person. When it is off, the change can proceed.",
+      "status": "todo"
+    },
+    {
+      "id": "ORG-07",
+      "prd": "PRD-001",
+      "group": "Later",
+      "title": "Keep conversations with agents and turn a conversation into a task.",
+      "acceptance": "The new task links to its conversation. The conversation is still available after a reload.",
+      "status": "todo"
+    },
+    {
+      "id": "ORG-08",
+      "prd": "PRD-001",
+      "group": "Later",
+      "title": "Bring requests for human decisions into one place.",
+      "acceptance": "Each request opens the original work and keeps a record of the decision.",
+      "status": "todo"
+    },
+    {
+      "id": "ORG-09",
+      "prd": "PRD-001",
+      "group": "First workflow",
+      "title": "Let people sign in with Google and open the private companies they own.",
+      "acceptance": "The hosted app offers Google sign-in. A signed-in user can see their own profile and companies. A second user cannot see the first user's private data.",
+      "status": "in_progress"
+    },
+    {
+      "id": "RUN-01",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Create, edit, assign, and track tasks. The owner can assign manually. A connected agent can suggest work or assign it directly to any active agent in its company. Let the owner take a task brief to an AI app by hand.",
+      "acceptance": "Task details survive a reload. The owner can take the brief out and record a result without a connection. An agent can assign within its company. A paused agent or an agent from another company cannot receive an agent assignment.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-02",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Allow one active run per task and keep its history.",
+      "acceptance": "Two starts at the same time create one active run.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-03",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Let the owner start an assigned task on demand or schedule it. Keep a due task queued if a connection is unavailable.",
+      "acceptance": "Work starts at the scheduled time when it is eligible. It stays queued without a connection and starts only once when it can run. A paused agent cannot start work.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-04",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Send the task to the AI account linked to the agent. The first workflow returns a written answer or a project document.",
+      "acceptance": "The task shows that the run started, followed by the written result or an error.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-05",
+      "prd": "PRD-002",
+      "group": "Later",
+      "title": "Give an agent access to the files or repository needed for a task when that workflow is supported.",
+      "acceptance": "The run can access the files chosen for it. A subtask does not pick up unfinished changes unless they were shared with it.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-06",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Save run history and results in the cloud. Let the owner create and edit project docs and link them to tasks. Connected agents can publish or edit company docs directly.",
+      "acceptance": "The result and linked docs remain after reopening the app. The task shows whether the result came from a connected run or a person. The doc records who added or changed it.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-07",
+      "prd": "PRD-002",
+      "group": "Later",
+      "title": "Let a user review and approve a specific version of a plan.",
+      "acceptance": "Changing an approved plan requires a new approval for that version.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-08",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Keep the agent’s report separate from the task’s status.",
+      "acceptance": "If an agent reports completion or a blocker, the report appears on the task and the user can still review or update the task.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-09",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Show blocked work and work that still needs review.",
+      "acceptance": "If an expected result is missing, the task does not appear accepted. A user can accept the result or ask for changes.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-10",
+      "prd": "PRD-002",
+      "group": "Later",
+      "title": "Let a user stop or retry work, within what the provider can do.",
+      "acceptance": "A retry appears as a new attempt. The app shows when it cannot confirm that remote work stopped or that repeating an action is safe.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-11",
+      "prd": "PRD-002",
+      "group": "Later",
+      "title": "Show usage or cost when the provider reports it. Add budget controls where they can be enforced.",
+      "acceptance": "Unknown cost is shown as unknown. Repeated usage updates are counted once.",
+      "status": "todo"
+    },
+    {
+      "id": "RUN-12",
+      "prd": "PRD-002",
+      "group": "First workflow",
+      "title": "Keep each company’s work private and record who took important actions.",
+      "acceptance": "The history shows who started a run or changed a task. A user from another company cannot view or change the records.",
+      "status": "todo"
+    },
+    {
+      "id": "EXT-01",
+      "prd": "PRD-003",
+      "group": "Later",
+      "title": "Connect useful work apps, such as a code host or ticket tracker, with controls for what an agent may do.",
+      "acceptance": "Allowed actions work, approval requests wait, and forbidden actions are blocked.",
+      "status": "todo"
+    },
+    {
+      "id": "EXT-02",
+      "prd": "PRD-003",
+      "group": "First workflow",
+      "title": "Let a person connect one supported account through an official method and choose it for an agent.",
+      "acceptance": "An agent uses the connection selected for it. Editing the agent’s settings cannot grant it access to someone else’s account. A user can see when reconnection is needed.",
+      "status": "todo"
+    },
+    {
+      "id": "EXT-03",
+      "prd": "PRD-003",
+      "group": "First workflow",
+      "title": "Keep connection secrets private and record who authorized the connection.",
+      "acceptance": "Secrets stay out of screens, logs, and task history. Removing access stops new runs through that connection.",
+      "status": "todo"
+    },
+    {
+      "id": "EXT-04",
+      "prd": "PRD-003",
+      "group": "Paperclip study",
+      "title": "Skill stores and evaluations",
+      "acceptance": "This is an earlier idea. Any future proposal needs its own requirements.",
+      "status": "reference"
+    },
+    {
+      "id": "EXT-05",
+      "prd": "PRD-003",
+      "group": "Later",
+      "title": "Add comments, version history, and restore for project documents.",
+      "acceptance": "A user can see what changed and restore an older version while keeping the history.",
+      "status": "todo"
+    },
+    {
+      "id": "EXT-06",
+      "prd": "PRD-003",
+      "group": "Later",
+      "title": "Consider exporting and reusing company setup or project content.",
+      "acceptance": "If we build it, the user can see which records will move and what conflicts need attention before importing.",
+      "status": "todo"
+    },
+    {
+      "id": "EXT-07",
+      "prd": "PRD-003",
+      "group": "Paperclip study",
+      "title": "Public plugins and external runtime extensions",
+      "acceptance": "This is an earlier idea. Any future proposal needs its own requirements.",
+      "status": "reference"
+    },
+    {
+      "id": "EXT-08",
+      "prd": "PRD-003",
+      "group": "First workflow",
+      "title": "Run Shiftwork as a web app and keep company data, run results, and project docs in the cloud.",
+      "acceptance": "A user can open the app from another browser and see the same work. A verified provider run can start without software installed on the user's computer.",
+      "status": "todo"
+    },
+    {
+      "id": "EXT-09",
+      "prd": "PRD-003",
+      "group": "First workflow",
+      "title": "Verify each provider before offering it in the app.",
+      "acceptance": "For each supported connection, document setup, eligible plans, any separate charges, what runs can do, and how expired or revoked access behaves. Verify a real task from Shiftwork’s hosted environment.",
+      "status": "todo"
+    }
+  ],
+  "features": {
+    "First usable workflow": [
+      {
+        "id": "PC-01",
+        "title": "Create, open, and manage a private company."
+      },
+      {
+        "id": "PC-02",
+        "title": "Give the company a goal or brief that helps explain its tasks."
+      },
+      {
+        "id": "PC-03",
+        "title": "Add a named AI role with a description and a supported AI connection."
+      },
+      {
+        "id": "PC-05",
+        "title": "See the company's work and recent activity."
+      },
+      {
+        "id": "PC-08",
+        "title": "Sign in and access your own company. The identity API is in place. Invitations and team access come after the first release."
+      },
+      {
+        "id": "PC-10",
+        "title": "Create, assign, and track tasks, including work taken to an AI app by hand."
+      },
+      {
+        "id": "PC-11",
+        "title": "Track who or what is working on an attempt and avoid duplicate starts."
+      },
+      {
+        "id": "PC-13",
+        "title": "Schedule tasks and let connected agents assign them within the company. A scheduled task waits if its connection is unavailable."
+      },
+      {
+        "id": "PC-14",
+        "title": "Connect the first supported AI service and add others as they are verified."
+      },
+      {
+        "id": "PC-15",
+        "title": "Start a run and see its status and result."
+      },
+      {
+        "id": "PC-17",
+        "title": "Save company docs and task results. Let connected agents publish and edit company docs."
+      },
+      {
+        "id": "PC-19",
+        "title": "Review work and explain what is stuck or incomplete."
+      },
+      {
+        "id": "PC-23",
+        "title": "Protect connection credentials and limit what agents can use."
+      },
+      {
+        "id": "PC-24",
+        "title": "Choose which of your supported connections backs an agent. Shared connection access is a later decision."
+      },
+      {
+        "id": "PC-25",
+        "title": "Show who assigned work, started it, or made a change."
+      },
+      {
+        "id": "PC-32",
+        "title": "Run Shiftwork on the web and keep its data in the cloud."
+      },
+      {
+        "id": "PC-33",
+        "title": "Keep the hosted experience dependable. Moving data between installations can be considered later."
+      }
+    ],
+    "Follow-up work": [
+      {
+        "id": "PC-04",
+        "title": "Add optional reporting relationships for teams that need them."
+      },
+      {
+        "id": "PC-06",
+        "title": "Keep task-linked agent conversations when they help the workflow."
+      },
+      {
+        "id": "PC-07",
+        "title": "Show work that needs a person's attention."
+      },
+      {
+        "id": "PC-09",
+        "title": "Search company tasks, docs, and results."
+      },
+      {
+        "id": "PC-12",
+        "title": "Review plans and ask for changes before work proceeds where useful."
+      },
+      {
+        "id": "PC-16",
+        "title": "Give agents access to project files or repositories when a supported task needs them."
+      },
+      {
+        "id": "PC-18",
+        "title": "Stop or retry work where the provider supports it and record the outcome."
+      },
+      {
+        "id": "PC-20",
+        "title": "Let people approve or stop actions that need human control."
+      },
+      {
+        "id": "PC-21",
+        "title": "Show provider usage and costs when available and add limits if needed."
+      },
+      {
+        "id": "PC-22",
+        "title": "Connect useful outside apps when a project needs them."
+      },
+      {
+        "id": "PC-28",
+        "title": "See and restore earlier document versions."
+      },
+      {
+        "id": "PC-29",
+        "title": "Export company work and consider reusable company setups."
+      }
+    ],
+    "Ideas from the Paperclip study": [
+      {
+        "id": "PC-26, PC-27",
+        "title": "Skill marketplace, managed skill versions, and evaluations."
+      },
+      {
+        "id": "PC-30, PC-31",
+        "title": "Plugin system and a general-purpose execution environment."
+      },
+      {
+        "id": "PC-34, PC-38",
+        "title": "External memory services and automatic learning from past work."
+      },
+      {
+        "id": "PC-35, PC-36, PC-37",
+        "title": "Broad autonomy, continuous intake, and automatic team changes."
+      },
+      {
+        "id": "PC-39",
+        "title": "Desktop app. Shiftwork's product is a web app."
+      },
+      {
+        "id": "PC-40",
+        "title": "Start work from an external ticket system."
+      }
+    ]
+  },
+  "decisions": {
+    "Product": [
+      {
+        "id": "D-103",
+        "title": "Build Shiftwork as its own product."
+      },
+      {
+        "id": "D-105",
+        "title": "Keep the product plan, feature list, and requirements up to date as we build."
+      },
+      {
+        "id": "D-106",
+        "title": "Use Paperclip as a read-only reference for company, agent, and task management."
+      },
+      {
+        "id": "D-115",
+        "title": "Ship Shiftwork as a cloud web app. Use hosted Supabase for production sign-in and the main database. Keep Docker available for local development. Keep production documents, files, and results in managed cloud storage appropriate to each type of data."
+      },
+      {
+        "id": "D-116",
+        "title": "A company is a private workspace for one side project. An agent is a named role with a description and a link to a supported AI service the user already has access to."
+      },
+      {
+        "id": "D-117",
+        "title": "Start with whichever service officially supports the hosted workflow. Verify which plans work, what the connection can do, and who pays before offering it."
+      },
+      {
+        "id": "D-118",
+        "title": "If a subscription connection is unavailable, ship task tracking and a manual handoff. The user takes the task to their own AI app and saves the result in Shiftwork."
+      },
+      {
+        "id": "D-119",
+        "title": "The first connected agent writes an answer or a project document. It can publish and edit documents in its own company. File and repository actions can come later."
+      },
+      {
+        "id": "D-120",
+        "title": "Use New company to create a workspace. Only the creator can access it in the first release. Invitations and team roles come later."
+      },
+      {
+        "id": "D-121",
+        "title": "Support manual assignment and starts, owner scheduling, and assignment by connected agents in the first version. An agent can assign directly to any active agent in the same company. A due task waits in the queue if its connection is unavailable."
+      },
+      {
+        "id": "D-122",
+        "title": "Use Google as the only sign-in method in the first hosted release. Supabase Auth handles the Google sign-in."
+      },
+      {
+        "id": "D-123",
+        "title": "Start the backend fresh after reviewing what can be reused. See the backend guide for the proposed architecture."
+      }
+    ],
+    "Code and data": [
+      {
+        "id": "D-109",
+        "title": "Use jOOQ for database queries and Flyway to apply database changes in order."
+      },
+      {
+        "id": "D-110",
+        "title": "Build the browser app with React and TypeScript. Use the backend's HTTP API. Add live updates when the user needs them."
+      },
+      {
+        "id": "D-113",
+        "title": "Supabase Auth signs people in. Spring Security checks their sessions. Shiftwork stores profiles and controls access to its companies."
+      },
+      {
+        "id": "D-114",
+        "title": "Use one Shiftwork database. Tag company data with its company ID and check a person's membership and role before granting access."
+      },
+      {
+        "id": "D-124",
+        "title": "Build the Spring Boot application in :control-plane and isolate database technology in :database. Feature services use repository interfaces. PostgreSQL implementations own SQL, transactions, and schema migrations. Store company ownership in its membership row."
+      }
+    ],
+    "Previous decisions": [
+      {
+        "id": "D-101, D-102",
+        "title": "Reproduce Paperclip across its full product scope as a learning project. Replaced by D-115 and D-116."
+      },
+      {
+        "id": "D-104, P-101",
+        "title": "Pause implementation and pin the Paperclip reference to a commit. Retired."
+      },
+      {
+        "id": "D-107",
+        "title": "Use a four-module Java and Spring Boot backend. Replaced by D-123 and D-124."
+      },
+      {
+        "id": "D-108",
+        "title": "Use local Supabase Postgres and local file storage by default. Local development option under D-115."
+      },
+      {
+        "id": "D-111",
+        "title": "Start execution with local Codex CLI and a mock adapter. First real connection follows D-117. A test double can still help with automated tests."
+      },
+      {
+        "id": "D-112",
+        "title": "Require a Git repo per project and a separate worktree per run. Deferred. File and repository access depends on which tasks Shiftwork supports."
+      }
+    ],
+    "Working proposals": [
+      {
+        "id": "P-102",
+        "title": "Show one complete path from company setup to a saved task result."
+      },
+      {
+        "id": "P-103",
+        "title": "Keep the name Shiftwork."
+      }
+    ]
+  },
+  "stages": [
+    {
+      "title": "Repo setup",
+      "description": "Initial backend, migrations, local database, and health endpoint.",
+      "check": "The local database and health check ran."
+    },
+    {
+      "title": "Company workspace",
+      "description": "Build the backend and verify Google sign-in. Add private companies, named agent roles, tasks, company docs, manual handoff, and scheduling. Check provider support in parallel.",
+      "check": "An owner can reopen a company and see their saved work. Other users are denied access. A due task waits if there is no connection."
+    },
+    {
+      "title": "Connected agents",
+      "description": "Connect the first officially supported provider. Run tasks, save answers, let agents publish or edit docs, and let them assign work within the company.",
+      "check": "An agent does real work, saves its result, and can hand work to another active agent. The owner can see what happened."
+    },
+    {
+      "title": "Teamwork",
+      "description": "Add invitations and team roles. Revisit search and other team controls as needed.",
+      "check": "An invited person can access the right company and loses access when removed."
+    },
+    {
+      "title": "Later",
+      "description": "Add more verified providers, useful app connections, and other improvements based on use.",
+      "check": "Each addition supports a workflow users can finish from the web app."
+    }
+  ],
+  "lanes": [
+    {
+      "title": "Login checks",
+      "description": "The browser sends its Supabase access token to the Java profile endpoint. The local browser integration passed with a test issuer. Verify Google-only sign-in and profile persistence with hosted Supabase."
+    },
+    {
+      "title": "Private companies",
+      "description": "The backend creates, lists, opens, and updates private companies with workspace overview counts for their owners (ORG-01, ORG-04, ORG-05, ORG-09). Connect the browser workflow and check it with two hosted accounts."
+    },
+    {
+      "title": "Tasks and project docs",
+      "description": "Build saved tasks, scheduling, manual handoff, and company docs (RUN-01, RUN-03, RUN-06) after the company boundary is ready. Own the task and document code."
+    },
+    {
+      "title": "Browser app",
+      "description": "Google sign-in, onboarding, the New company flow, and the multi-workspace shell (company switcher, Overview, Settings, and Stage 1 Tasks/Agents/Docs empty states) are implemented. Connect live Tasks, Agents, and Docs screens next and verify against live backend PATCH and hosted Supabase."
+    },
+    {
+      "title": "AI provider research",
+      "description": "Confirm which provider officially supports the first hosted run (EXT-09). Record permission, plans, billing, and test results in the AI connections guide."
+    },
+    {
+      "title": "First cloud run",
+      "description": "After establishing a supported connection, run an assigned or scheduled task and save its written result (RUN-03, RUN-04, RUN-06). Coordinate doc edits and agent handoffs with the task and document owner."
+    }
+  ]
+};
+    const STORAGE_KEY = "shiftwork-dashboard-overrides-v1";
+    const states = { todo: "Planned", in_progress: "In progress", done: "Done", reference: "Reference only" };
+    const get = id => document.getElementById(id);
+    let edits = readEdits();
+
+    function readEdits() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        return saved && typeof saved === "object" ? saved : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function add(parent, tag, value) {
+      const element = document.createElement(tag);
+      if (value !== undefined) element.textContent = value;
+      parent.append(element);
+      return element;
+    }
+
+    function stateOf(item) {
+      const updated = edits[item.id]?.status;
+      return updated && Object.hasOwn(states, updated) ? updated : item.status;
+    }
+
+    function applyEdit(item, changes) {
+      const previous = edits[item.id] ?? {};
+      edits[item.id] = { ...previous, ...changes };
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(edits)); } catch {}
+      renderRequirements();
+      get(item.id)?.querySelector("summary").focus();
+    }
+
+    function renderRequirements(keepOpen = true) {
+      const list = get("requirements");
+      const opened = new Set(keepOpen ? Array.from(list.querySelectorAll("details[open]"), row => row.id) : []);
+      const query = get("requirement-search").value.toLowerCase().trim();
+      const prd = get("prd-filter").value;
+      const status = get("status-filter").value;
+      let shown = 0;
+      list.replaceChildren();
+      for (const item of SHIFTWORK_DATA.requirements) {
+        const state = stateOf(item);
+        if ((prd && item.prd !== prd) || (status && status !== state)) continue;
+        if (!Object.values(item).join(" ").toLowerCase().includes(query)) continue;
+        shown++;
+        const row = add(list, "details");
+        row.id = item.id;
+        row.open = opened.has(item.id);
+        add(row, "summary", `${item.id} · ${item.title} · ${states[state]}`);
+        const body = add(row, "div");
+        body.className = "entry-body";
+        add(body, "p", item.group);
+        add(body, "p", item.acceptance);
+        const fields = add(body, "div");
+        fields.className = "filters";
+        const statusLabel = add(fields, "label", "Planning status");
+        const statusInput = add(statusLabel, "select");
+        for (const [key, name] of Object.entries(states)) statusInput.add(new Option(name, key));
+        statusInput.value = state;
+        statusInput.addEventListener("change", () => applyEdit(item, { status: statusInput.value }));
+        const assigneeLabel = add(fields, "label", "Assignee");
+        const assigneeInput = add(assigneeLabel, "input");
+        assigneeInput.value = edits[item.id]?.assignee ?? "";
+        assigneeInput.addEventListener("change", () => applyEdit(item, { assignee: assigneeInput.value.trim() }));
+      }
+      get("requirement-count").textContent = `${shown} of ${SHIFTWORK_DATA.requirements.length} requirements`;
+    }
+
+    for (const [key, name] of Object.entries(states)) get("status-filter").add(new Option(name, key));
+    for (const id of ["requirement-search", "prd-filter", "status-filter"]) {
+      get(id).addEventListener("input", () => renderRequirements());
+    }
+    get("export").addEventListener("click", () => {
+      const rows = SHIFTWORK_DATA.requirements.map(item => {
+        const assignee = edits[item.id]?.assignee;
+        return `- ${item.id} — ${states[stateOf(item)]} — ${item.title}${assignee ? ` (${assignee})` : ""}`;
+      });
+      const file = new Blob([["# Shiftwork planning status", "", ...rows, ""].join("\n")], { type: "text/markdown" });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "shiftwork-planning-status.md";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    get("reset").addEventListener("click", () => {
+      if (!window.confirm("Clear the planning edits saved in this browser?")) return;
+      edits = {};
+      try { localStorage.removeItem(STORAGE_KEY); } catch {}
+      renderRequirements(false);
+    });
+    window.addEventListener("storage", event => {
+      if (event.key === STORAGE_KEY) {
+        edits = readEdits();
+        renderRequirements();
+      }
+    });
+
+    for (const stage of SHIFTWORK_DATA.stages) {
+      const row = add(get("stages"), "li");
+      add(row, "strong", stage.title);
+      add(row, "p", stage.description);
+      add(row, "p", stage.check);
+    }
+    for (const lane of SHIFTWORK_DATA.lanes) {
+      const article = add(get("lanes"), "article");
+      add(article, "h3", lane.title);
+      add(article, "p", lane.description);
+      const button = add(article, "button", "Copy handoff");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        const prompt = `Read AGENTS.md and docs/planning/STATUS.md. ${lane.description}`;
+        try {
+          await navigator.clipboard.writeText(prompt);
+          get("copy-status").textContent = "Handoff copied.";
+        } catch {
+          window.prompt("Copy this handoff", prompt);
+        }
+      });
+    }
+    for (const [group, items] of Object.entries(SHIFTWORK_DATA.features)) {
+      add(get("features"), "h3", group);
+      const list = add(get("features"), "ul");
+      for (const item of items) add(list, "li", `${item.id} · ${item.title}`);
+    }
+    for (const [group, items] of Object.entries(SHIFTWORK_DATA.decisions)) {
+      add(get("decisions"), "h3", group);
+      const list = add(get("decisions"), "ul");
+      for (const item of items) add(list, "li", `${item.id} · ${item.title}`);
+    }
+    renderRequirements();
+  </script>
+</body>
+</html>
