@@ -15,7 +15,32 @@ public final class AuditAction {
 	public static final String COMPANY_EMERGENCY_RESUMED = "company.emergency_resumed";
 
 	public static final String TASK_CREATED = "task.created";
+	public static final String TASK_PROPOSED_BY_AGENT = "task.proposed_by_agent";
 	public static final String TASK_UPDATED = "task.updated";
+	public static final String TASK_RELATION_ADDED = "task.relation_added";
+	public static final String TASK_RELATION_REMOVED = "task.relation_removed";
+	public static final String TASK_DEPENDENCIES_RESOLVED = "task.dependencies_resolved";
+	public static final String TASK_SUBTASKS_COMPLETED = "task.subtasks_completed";
+	public static final String TASK_TYPE_CREATED = "task.type_created";
+	public static final String TASK_TYPE_UPDATED = "task.type_updated";
+	public static final String TASK_WORK_PRODUCT_LINKED = "task.work_product_linked";
+	public static final String TASK_WORK_PRODUCT_UPDATED = "task.work_product_updated";
+	public static final String TASK_WORK_PRODUCT_MERGED = "task.work_product_merged";
+	public static final String TASK_REVIEW_APPROVED = "task.review_approved";
+	public static final String TASK_CHANGES_REQUESTED = "task.changes_requested";
+	public static final String TASK_PARTICIPANT_ADDED = "task.participant_added";
+	public static final String TASK_PARTICIPANT_REMOVED = "task.participant_removed";
+	public static final String TASK_LABEL_CREATED = "task.label_created";
+	public static final String TASK_LABEL_UPDATED = "task.label_updated";
+	public static final String TASK_LABEL_DELETED = "task.label_deleted";
+	public static final String TASK_LABEL_ATTACHED = "task.label_attached";
+	public static final String TASK_LABEL_DETACHED = "task.label_detached";
+	public static final String TASK_COMMENT_POSTED = "task.comment_posted";
+	public static final String TASK_CLARIFICATION_REQUESTED = "task.clarification_requested";
+	public static final String TASK_CLARIFICATION_ANSWERED = "task.clarification_answered";
+	public static final String TASK_CLARIFICATION_DISMISSED = "task.clarification_dismissed";
+	public static final String TASK_CLARIFICATION_ESCALATED = "task.clarification_escalated";
+	public static final String TASK_WAKEUP_TRIGGERED = "task.wakeup_triggered";
 
 	public static final String DOCUMENT_CREATED = "document.created";
 	public static final String DOCUMENT_UPDATED = "document.updated";

@@ -3,6 +3,7 @@ package com.shiftwork.chat;
 import com.shiftwork.agent.AgentService;
 import com.shiftwork.api.ApiException;
 import com.shiftwork.auth.AuthenticatedUser;
+import com.shiftwork.chat.content.ChatContentPartParser;
 import com.shiftwork.chat.message.ChatHandoffParser;
 import com.shiftwork.chat.message.ChatMentionResolver;
 import com.shiftwork.chat.orchestration.ChatPromptBuilder;
@@ -11,12 +12,16 @@ import com.shiftwork.database.repository.ChatRepository.ChatRunContext;
 import com.shiftwork.domain.AgentProfile;
 import com.shiftwork.domain.AgentStatus;
 import com.shiftwork.domain.ChatModels.*;
+import com.shiftwork.domain.ChatThreadKind;
 import com.shiftwork.domain.RunStatus;
 import com.shiftwork.domain.RunTrigger;
+import com.shiftwork.domain.TaskActorType;
+import com.shiftwork.domain.TaskWakeupReason;
 import com.shiftwork.domain.ToolKind;
 import com.shiftwork.run.RunLifecycleListener;
 import com.shiftwork.run.RunService;
 import com.shiftwork.security.OutputRedactor;
+import com.shiftwork.task.TaskWakeupService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,6 +34,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -45,18 +52,25 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 	private final RunService runs;
 	private final ChatMentionResolver mentions;
 	private final ChatHandoffParser handoffParser;
+	private final ChatContentPartParser contentPartParser;
 	private final ChatPromptBuilder promptBuilder;
 	private final OutputRedactor redactor;
 	private final JsonMapper json;
+	private final ObjectProvider<TaskWakeupService> wakeupServiceProvider;
 
 	private final ConcurrentHashMap<UUID, ChatRunContext> runContextCache = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<UUID, CopyOnWriteArrayList<RunLogEntry>> logBuffers = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<UUID, AtomicInteger> tokenSequences = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<UUID, OutputRedactor.StreamRedactor> streamRedactors = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<UUID, StreamingBlockFilter> blockFilters = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<UUID, CopyOnWriteArrayList<ChatStreamService.StreamedRunPart>> streamedParts = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<UUID, List<ToolCallTraceSummary>> runToolsCache = new ConcurrentHashMap<>();
 
+	@Autowired
 	ChatRunOrchestrator(ChatService chat, ChatStreamService streams, com.shiftwork.company.CompanyService companies,
 		AgentService agents, RunService runs, ChatMentionResolver mentions, ChatHandoffParser handoffParser,
-		ChatPromptBuilder promptBuilder, OutputRedactor redactor, JsonMapper json) {
+		ChatContentPartParser contentPartParser, ChatPromptBuilder promptBuilder, OutputRedactor redactor,
+		JsonMapper json, ObjectProvider<TaskWakeupService> wakeupServiceProvider) {
 		this.chat = chat;
 		this.streams = streams;
 		this.companies = companies;
@@ -64,9 +78,18 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 		this.runs = runs;
 		this.mentions = mentions;
 		this.handoffParser = handoffParser;
+		this.contentPartParser = contentPartParser;
 		this.promptBuilder = promptBuilder;
 		this.redactor = redactor;
 		this.json = json;
+		this.wakeupServiceProvider = wakeupServiceProvider;
+	}
+
+	ChatRunOrchestrator(ChatService chat, ChatStreamService streams, com.shiftwork.company.CompanyService companies,
+		AgentService agents, RunService runs, ChatMentionResolver mentions, ChatHandoffParser handoffParser,
+		ChatContentPartParser contentPartParser, ChatPromptBuilder promptBuilder, OutputRedactor redactor, JsonMapper json) {
+		this(chat, streams, companies, agents, runs, mentions, handoffParser, contentPartParser,
+			promptBuilder, redactor, json, null);
 	}
 
 	public record PostChatMessageResponse(ChatMessage userMessage, List<ChatTriggeredRun> triggeredRuns) {}
@@ -87,11 +110,25 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 		streams.emitMessage(threadId, userMessage);
 
 		List<ChatTriggeredRun> triggered = new ArrayList<>();
+		TaskWakeupService wakeupService = (thread.threadKind() == ChatThreadKind.TASK_THREAD && thread.taskId() != null
+			&& wakeupServiceProvider != null) ? wakeupServiceProvider.getIfAvailable() : null;
 		for (ChatParticipantAgent target : targets) {
 			if (target.status() != AgentStatus.ACTIVE) {
 				ChatMessage note = chat.appendSystemMessage(companyId, threadId, userMessage.id(), null, 0,
 					target.name() + " is " + target.status().name().toLowerCase(Locale.ROOT) + " and did not run.");
 				streams.emitMessage(threadId, note);
+				continue;
+			}
+			if (wakeupService != null) {
+				var outcome = wakeupService.evaluateAndScheduleWakeup(
+					companyId, thread.taskId(), target.id(), TaskWakeupReason.MENTION,
+					TaskActorType.USER, ownerId, null, userMessage.id(), null, null,
+					null, null, 0, "chat:" + userMessage.id() + ":" + target.id(), body, true);
+				if (outcome.triggeredRunId() != null) {
+					var run = runs.get(user, companyId, outcome.triggeredRunId());
+					triggered.add(new ChatTriggeredRun(run.id(), target.id(), target.name(), run.status(), 0,
+						findTraceId(run.id())));
+				}
 				continue;
 			}
 			var run = enqueueChatRun(companyId, thread, userMessage.id(), ownerId, target.id(),
@@ -166,6 +203,7 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 
 		if (!built.toolTrace().isEmpty()) {
 			chat.updateRunToolCallsSummary(companyId, created.id(), built.toolTrace());
+			runToolsCache.put(created.id(), built.toolTrace());
 			for (var t : built.toolTrace()) {
 				streams.emitRunTool(thread.id(), created.id(), agentId, agent.settings().name(), t);
 			}
@@ -203,6 +241,19 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 		});
 	}
 
+	public Map<UUID, List<ChatStreamService.StreamedRunPart>> activeStreamedParts(UUID threadId) {
+		Map<UUID, List<ChatStreamService.StreamedRunPart>> active = new LinkedHashMap<>();
+		for (var entry : runContextCache.entrySet()) {
+			if (threadId.equals(entry.getValue().chatThreadId())) {
+				var parts = streamedParts.get(entry.getKey());
+				if (parts != null && !parts.isEmpty()) {
+					active.put(entry.getKey(), List.copyOf(parts));
+				}
+			}
+		}
+		return active;
+	}
+
 	@Override
 	public void onRunEvent(UUID runId, String eventType, String payloadJson) {
 		var ctxOpt = resolveContext(runId);
@@ -215,9 +266,7 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 				String raw = node.path("text").asString("");
 				String text = streamRedactors.computeIfAbsent(runId, ignored -> redactor.newStreamRedactor()).process(raw);
 				if (!text.isEmpty()) {
-					int seq = tokenSequences.computeIfAbsent(runId, ignored -> new AtomicInteger(1)).getAndIncrement();
-					buf.add(new RunLogEntry(Instant.now(), "token", text));
-					streams.emitRunToken(ctx.chatThreadId(), runId, ctx.agentId(), ctx.agentName(), seq, text);
+					processStreamedText(ctx, buf, text, true);
 				}
 			} else if ("tool_call".equals(eventType)) {
 				String toolName = redactor.redact(node.path("toolName").asString("Tool"));
@@ -244,11 +293,7 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 			var streamRedactor = streamRedactors.remove(runId);
 			String flushed = streamRedactor == null ? "" : streamRedactor.flush();
 			if (!flushed.isEmpty()) {
-				buf.add(new RunLogEntry(Instant.now(), "token", flushed));
-				if (status == RunStatus.SUCCEEDED) {
-					int seq = tokenSequences.computeIfAbsent(runId, ignored -> new AtomicInteger(1)).getAndIncrement();
-					streams.emitRunToken(ctx.chatThreadId(), runId, ctx.agentId(), ctx.agentName(), seq, flushed);
-				}
+				processStreamedText(ctx, buf, flushed, status == RunStatus.SUCCEEDED);
 			}
 			buf.add(new RunLogEntry(Instant.now(), "run_completed",
 				"status=" + status + (failureMessage != null ? " failure=" + redactor.redact(failureMessage) : "")
@@ -256,16 +301,24 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 			if (!TextUtils.isBlank(outputText)) {
 				buf.add(new RunLogEntry(Instant.now(), "output", redactor.redact(outputText)));
 			}
-			chat.persistRunLog(companyId, runId, List.copyOf(buf));
 
 			if (status == RunStatus.SUCCEEDED) {
 				String raw = TextUtils.stripToEmpty(outputText);
 				List<ChatParticipantAgent> participants = chat.listThreadParticipants(companyId, ctx.chatThreadId());
 				var handoff = handoffParser.parse(raw, participants, ctx.agentId());
-				String cleanBody = handoff.cleanBody().isBlank() ? "(Completed)" : handoff.cleanBody();
+				List<ToolCallTraceSummary> executedTools = runToolsCache.getOrDefault(
+					runId, chat.findRunToolCallsSummary(companyId, runId));
+				var parsedContent = contentPartParser.parse(handoff.cleanBody(), companyId, runId,
+					ctx.traceId(), executedTools);
+				for (String warning : parsedContent.warnings()) {
+					buf.add(new RunLogEntry(Instant.now(), "part_validation_warning", warning));
+				}
+				chat.persistRunLog(companyId, runId, List.copyOf(buf));
+
+				String cleanBody = parsedContent.bodyText().isBlank() ? "(Completed)" : parsedContent.bodyText();
 				UUID targetId = handoff.target() == null ? null : handoff.target().id();
 				ChatMessage agentMsg = chat.appendAgentMessage(companyId, ctx.chatThreadId(), ctx.agentId(),
-					ctx.chatMessageId(), runId, ctx.hopDepth(), cleanBody, targetId);
+					ctx.chatMessageId(), runId, ctx.hopDepth(), cleanBody, parsedContent.contentParts(), targetId);
 				streams.emitRunCompleted(ctx.chatThreadId(), runId, ctx.agentId(), ctx.agentName(), status, agentMsg, null);
 				streams.emitMessage(ctx.chatThreadId(), agentMsg);
 
@@ -281,13 +334,25 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 					} else {
 						var threadOpt = chat.findThreadOptional(companyId, ctx.requestedByUserId(), ctx.chatThreadId());
 						if (threadOpt.isPresent()) {
-							enqueueChatRun(companyId, threadOpt.get(), agentMsg.id(), ctx.requestedByUserId(),
-								handoff.target().id(), runId, ctx.traceId(), ctx.hopDepth() + 1,
-								RunTrigger.HANDOFF, handoff.brief());
+							var t = threadOpt.get();
+							TaskWakeupService wakeupService = (t.threadKind() == ChatThreadKind.TASK_THREAD && t.taskId() != null
+								&& wakeupServiceProvider != null) ? wakeupServiceProvider.getIfAvailable() : null;
+							if (wakeupService != null) {
+								wakeupService.evaluateAndScheduleWakeup(
+									companyId, t.taskId(), handoff.target().id(), TaskWakeupReason.MENTION,
+									TaskActorType.AGENT, ctx.requestedByUserId(), ctx.agentId(),
+									agentMsg.id(), runId, null, ctx.traceId(), runId, ctx.hopDepth() + 1,
+									"handoff:" + agentMsg.id() + ":" + handoff.target().id(), handoff.brief(), false);
+							} else {
+								enqueueChatRun(companyId, t, agentMsg.id(), ctx.requestedByUserId(),
+									handoff.target().id(), runId, ctx.traceId(), ctx.hopDepth() + 1,
+									RunTrigger.HANDOFF, handoff.brief());
+							}
 						}
 					}
 				}
 			} else {
+				chat.persistRunLog(companyId, runId, List.copyOf(buf));
 				String cleanFailure = status == RunStatus.CANCELLED
 					? TextUtils.defaultIfBlank(failureMessage, "Stopped by owner.")
 					: failureMessage;
@@ -299,6 +364,94 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 			logBuffers.remove(runId);
 			tokenSequences.remove(runId);
 			streamRedactors.remove(runId);
+			blockFilters.remove(runId);
+			streamedParts.remove(runId);
+			runToolsCache.remove(runId);
+		}
+	}
+
+	private void processStreamedText(ChatRunContext ctx, CopyOnWriteArrayList<RunLogEntry> buf,
+		String text, boolean emitToStream) {
+		StreamingBlockFilter filter = blockFilters.computeIfAbsent(ctx.runId(), ignored -> new StreamingBlockFilter());
+		List<ToolCallTraceSummary> executedTools = runToolsCache.getOrDefault(ctx.runId(), List.of());
+		int start = 0;
+		while (start < text.length()) {
+			int nl = text.indexOf('\n', start);
+			String line = nl < 0 ? text.substring(start) : text.substring(start, nl + 1);
+			start = nl < 0 ? text.length() : nl + 1;
+			var result = filter.acceptLine(line);
+			if (result.proseLine() != null && !result.proseLine().isEmpty()) {
+				buf.add(new RunLogEntry(Instant.now(), "token", result.proseLine()));
+				if (emitToStream) {
+					int seq = tokenSequences.computeIfAbsent(ctx.runId(), ignored -> new AtomicInteger(1)).getAndIncrement();
+					streams.emitRunToken(ctx.chatThreadId(), ctx.runId(), ctx.agentId(), ctx.agentName(), seq, result.proseLine());
+				}
+			}
+			if (result.completedPartJson() != null) {
+				int order = result.partOrder();
+				var parsed = contentPartParser.parseSingleBlock(result.completedPartJson(), "part-" + order,
+					ctx.companyId(), ctx.runId(), ctx.traceId(), executedTools);
+				if (parsed.part() != null) {
+					var part = parsed.part();
+					var eventPart = new ChatStreamService.StreamedRunPart(
+						ctx.runId(), ctx.agentId(), ctx.agentName(), part.id(), order, "COMPLETE", part);
+					streamedParts.computeIfAbsent(ctx.runId(), ignored -> new CopyOnWriteArrayList<>()).add(eventPart);
+					if (emitToStream) {
+						streams.emitRunPart(ctx.chatThreadId(), eventPart);
+					}
+				} else if (parsed.warning() != null) {
+					buf.add(new RunLogEntry(Instant.now(), "part_validation_warning", parsed.warning()));
+				}
+			}
+		}
+	}
+
+	private static final class StreamingBlockFilter {
+		private enum Mode { PROSE, PART, HANDOFF }
+		private Mode mode = Mode.PROSE;
+		private final StringBuilder blockJson = new StringBuilder();
+		private boolean hasPendingProse;
+		private int nextPartOrder;
+
+		record FilterOutput(String proseLine, String completedPartJson, int partOrder) {}
+
+		synchronized FilterOutput acceptLine(String line) {
+			String trimmed = line.strip();
+			if (mode == Mode.PROSE) {
+				if (trimmed.startsWith("```shiftwork-part")) {
+					if (hasPendingProse) {
+						nextPartOrder++;
+						hasPendingProse = false;
+					}
+					mode = Mode.PART;
+					blockJson.setLength(0);
+					return new FilterOutput(null, null, -1);
+				}
+				if (trimmed.startsWith("```shiftwork-handoff")) {
+					mode = Mode.HANDOFF;
+					blockJson.setLength(0);
+					return new FilterOutput(null, null, -1);
+				}
+				if (!trimmed.isEmpty()) {
+					hasPendingProse = true;
+				}
+				return new FilterOutput(line, null, -1);
+			}
+			if ("```".equals(trimmed)) {
+				Mode closed = mode;
+				mode = Mode.PROSE;
+				if (closed == Mode.PART) {
+					String payload = blockJson.toString();
+					blockJson.setLength(0);
+					return new FilterOutput(null, payload, nextPartOrder++);
+				}
+				blockJson.setLength(0);
+				return new FilterOutput(null, null, -1);
+			}
+			if (mode == Mode.PART) {
+				blockJson.append(line);
+			}
+			return new FilterOutput(null, null, -1);
 		}
 	}
 

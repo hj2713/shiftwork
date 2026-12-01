@@ -52,7 +52,7 @@
 - `ChatParticipantAgent`: `{ id: string; name: string; slug: string; jobTitle: string; status: AgentStatus; avatarCharacterVersion: string; avatarPaletteId: string }`
 - `ChatThreadSummary`: `{ id: string; companyId: string; threadKind: ChatThreadKind; title: string; primaryAgentId: string | null; taskId: string | null; participantAgents: ChatParticipantAgent[]; lastMessageSeq: number; lastMessagePreview: string | null; updatedAt: string }`
 - `ChatThreadDetail`: `ChatThreadSummary`
-- `ChatMessage`: `{ id: string; threadId: string; seq: number; senderKind: ChatSenderKind; senderUserId: string | null; senderAgentId: string | null; senderDisplayName: string; replyToMessageId: string | null; runId: string | null; hopDepth: number; bodyText: string; handoffTargetAgentId: string | null; linkedTaskId: string | null; createdAt: string }`
+- `ChatMessage`: `{ id: string; threadId: string; seq: number; senderKind: ChatSenderKind; senderUserId: string | null; senderAgentId: string | null; senderDisplayName: string; replyToMessageId: string | null; replyCount: number; runId: string | null; hopDepth: number; bodyText: string; contentParts: ChatContentPart[]; handoffTargetAgentId: string | null; linkedTaskId: string | null; createdAt: string }` (see the V15 contract below for part types)
 - `ChatTriggeredRun`: `{ runId: string; agentId: string; agentName: string; status: RunStatus; hopDepth: number; traceId: string }`
 - `ToolCallTraceSummary`: `{ toolKind: 'GMAIL_READONLY'; action: string; accountLabel: string; allowed: boolean; summary: string }`
 - `AgentTraceSpan`: `{ runId: string; parentRunId: string | null; traceId: string; chatMessageId: string | null; agentId: string; agentName: string; provider: ProviderKind; authKind: ConnectionAuthKind; billingModel: BillingModel; status: RunStatus; hopDepth: number; durationMs: number | null; inputTokens: number | null; outputTokens: number | null; toolCallsSummary: ToolCallTraceSummary[]; logAvailable: boolean; failureMessage: string | null; startedAt: string | null; finishedAt: string | null }`
@@ -117,6 +117,17 @@ Before reporting done:
 **Evidence.** The production build and all 71 frontend tests passed. Chrome verified the built frontend at 1440×900, 390×844, and 320×800 with zero console errors or horizontal overflow, using fixture Auth, streamed replies, and a mock Gmail callback. The backend's test report recorded 53 passing tests with zero skips, including the PostgreSQL chat and Gmail isolation integration tests.
 
 **Remaining work.** Verify the browser against the deployed chat, trace, log, and tool endpoints. The frontend fixtures cover the confirmed SSE payloads and reconnect cursor. The frontend relies on the backend for account ownership and per-agent Gmail isolation.
+
+</details>
+
+<details>
+<summary>Reply threads and rich chat presentation checkpoint (December 1, 2026)</summary>
+
+**Implementation.** The main timeline renders root messages and an indented preview of up to three descendants. Replies do not render as separate timeline bubbles. When the side pane opens, it replaces the inline preview for that thread and shows the full flattened reply tree with capped indentation and an in-pane composer. A direct link to a reply opens and highlights it in the pane. Human-authored `@agent` tokens display a small agent avatar and accent highlight in persisted messages, inline previews, and the pane. The mention picker keeps Shiftwork's theme, agent avatars, roles, slugs, availability, role search, and recipient chips. The UI now consumes V15 `contentParts` through assistant-ui data UI: version-1 text, keyed tables, multi-series charts, metric cards, and dashboards render in stored order; unknown parts fall back to `bodyText`. It consumes `replyCount` and `GET .../messages/{messageId}/replies` to load direct replies missing from local history. `chat.run.part` updates live blocks by `partId` and preserves their order among token events until the canonical message replaces them. Image/video parts show a placeholder pending authenticated binary media endpoints.
+
+**Evidence.** The production UI build and all 92 frontend tests passed; 17 ChatWorkspace tests cover one-place reply rendering, the three-reply preview, direct reply links, styled mentions, versioned structured content and fallback, direct reply loading, and live part deduplication/order. Desktop/mobile browser verification is pending because browser access was unavailable in this run.
+
+**Remaining.** Verify the chat layout at desktop/mobile sizes in a live browser and test signed-in streaming against Spring Boot. The UI still loads full forward history; use `beforeSeq`/`aroundMessageId` for lazy history when needed. Authenticated binary media display awaits the separate media pipeline.
 
 </details>
 
@@ -187,7 +198,53 @@ Before reporting done:
     - Appends a durable `SYSTEM` `ChatMessage` (also broadcast via `chat.message`) summarizing what stopped and what happened to queued work (omitted if no non-terminal runs existed).
 - **`POST /api/companies/{companyId}/runs/{runId}/cancel`:** Also works per-run for chat runs (returns `TaskRun` with `cancelRequested: boolean`), emitting `chat.run.status` / `chat.run.completed` and persisting the run log.
 - **`AgentTraceSpan` & `TaskRun`:** Both now include `cancelRequested: boolean`.
-- **Durable SSE replay on connect/reconnect:** `GET /api/companies/{companyId}/chat/threads/{threadId}/stream` replays any currently non-terminal runs in the thread (`chat.run.started`, plus `chat.run.status` if `cancelRequested` is `true`) right after replaying missed `chat.message` events.
+- **Durable SSE replay on connect/reconnect:** `GET /api/companies/{companyId}/chat/threads/{threadId}/stream` replays any currently non-terminal runs in the thread (`chat.run.started`, plus `chat.run.status` if `cancelRequested` is `true`, plus any buffered `chat.run.part` items) right after replaying missed `chat.message` events.
+
+### Reply Threads, Pagination & Rich Content Parts Contract (December 1, 2026)
+
+1. **Reply Thread Semantics & Endpoints (`V15__chat_reply_threads_and_content_parts.sql`):**
+   - **Persistence rules (verified in `ChatAndToolIsolationIntegrationTest`):**
+     - Every `AGENT` reply persists `replyToMessageId = ctx.chatMessageId()` (`userMessage.id` for `hopDepth == 0`, or the parent agent's `agentMsg.id` for handoffs `hopDepth > 0`).
+     - Multi-agent messages (e.g. `@alpha @beta`) create multiple direct replies sharing the same `replyToMessageId`.
+     - Human replies can target *any* existing message in the same thread (including another reply) with no depth cap (`SYSTEM` cancel summaries keep `replyToMessageId = null`; `SYSTEM` hop-limit / paused-target notices set `replyToMessageId` to the triggering message).
+   - **`ChatMessage` additions:**
+     - `replyCount: number` (count of direct replies where `reply_to_message_id == message.id`).
+     - `contentParts: ChatContentPart[]` (`[]` for plain-text messages; ordered array of versioned parts when structured blocks are present). `bodyText` is always retained for plain-text search, previews, `turn-into-task`, and fallback.
+   - **Paginated history & anchor lookup (`GET /api/companies/{companyId}/chat/threads/{threadId}/messages`):**
+     - `?afterSeq=&limit=` — forward pagination (`seq > afterSeq`, ordered `seq ASC`, default limit `100`, max `200`).
+     - `?beforeSeq=&limit=` — backward pagination (latest `limit` messages with `seq < beforeSeq`, returned in `seq ASC`).
+     - `?aroundMessageId=&limit=` — anchor window centered around `aroundMessageId` (`404` if missing or outside thread), returned in `seq ASC`.
+     - Mutually exclusive: specifying more than one of `afterSeq`, `beforeSeq`, `aroundMessageId` returns `400 INVALID_INPUT`.
+   - **Parent + direct replies endpoint (`GET /api/companies/{companyId}/chat/threads/{threadId}/messages/{messageId}/replies`):**
+     - Query: `?afterSeq=&limit=` (default `100`, max `200`).
+     - Response (`200 ChatMessageRepliesResponse`):
+       ```json
+       {
+         "parent": ChatMessage,
+         "replies": [ChatMessage],
+         "totalReplies": 2,
+         "hasMore": false,
+         "nextAfterSeq": null
+       }
+       ```
+
+2. **Versioned `ChatMessage.contentParts` (`version: 1`, strictly allowlisted, zero HTML/JS):**
+   - Envelope (`ChatContentPart`): `{ "id": "string", "version": 1, "type": "text | table | chart | metric_cards | image | video | dashboard", "title": "string | null", "data": { ... }, "provenance": ContentProvenance | null }`.
+   - **Limits & Validation (`ChatContentPartValidator`):**
+     - Max `16` parts per message, max `128 KB` serialized `contentParts` per message, max `12` children in `dashboard` (max nesting depth `1` — nested dashboards rejected).
+     - `text`: `{ "format": "markdown | plain", "text": "string" }` (max `32,000` chars).
+     - `table`: `{ "columns": [{ "key": "string", "label": "string", "align": "left | center | right" }], "rows": [{ "<key>": "string | number | boolean | null" }] }` (max `25` cols, `200` rows, `500` chars/cell).
+     - `chart`: `{ "chartKind": "line | bar | area | pie | scatter", "xKey": "string", "yLabel"?: "string", "series": [{ "key": "string", "label": "string", "colorToken"?: "string" }], "points": [{ "<xKey>": "string | number", "<seriesKey>": number | null }] }` (max `12` series, `200` points, finite numbers only).
+     - `metric_cards`: `{ "cards": [{ "label": "string", "value": "string | number", "formattedValue"?: "string", "delta"?: "string", "trend"?: "up | down | neutral", "unit"?: "string" }] }` (max `12` cards).
+     - `dashboard`: `{ "columns": 1..4, "gap": "sm | md | lg", "children": [ChatContentPart] }`.
+     - `image` / `video`: `{ "mediaId": "uuid", "url": "/api/companies/{companyId}/chat/media/{mediaId}", "mimeType": "image/png | image/jpeg | image/webp" | "video/mp4 | video/webm", ... }` (external `http(s)` URLs and SVG are rejected; `video` caps `durationSec <= 120` and supports optional `posterMediaId`/`posterUrl`).
+     - Rejects `<script`, `javascript:`, `data:text/html`, and `on*=` attributes. Unknown `version != 1` or unknown `type` should fall back safely to `message.bodyText` on the client.
+   - **Provenance (`ContentProvenance`):** `{ "sourceType": "TOOL_CALL | RUN_OUTPUT | MANUAL", "runId": "uuid | null", "traceId": "uuid | null", "toolKind": "GMAIL_READONLY | null", "accountLabel": "string | null", "label": "string | null", "capturedAt": "iso-8601", "verified": boolean }`. Server binds `runId`/`traceId` from `ChatRunContext` and sets `verified: true` only when `toolKind` matches an authorized tool executed in that run.
+
+3. **Live Streaming (`chat.run.part`) & Replay:**
+   - SSE event `chat.run.part`: `{ "runId": "uuid", "agentId": "uuid", "agentName": "string", "messageId": null, "partId": "string", "order": 0, "state": "STREAMING | COMPLETE | FAILED", "part": ChatContentPart }`.
+   - Raw ```` ```shiftwork-part ... ``` ```` fences are filtered from `chat.run.token` during live streaming and emitted as validated `chat.run.part` events; on completion, `chat.run.completed` and `chat.message` carry the canonical `ChatMessage` with `contentParts` matching by `partId` and order.
+   - **Media Pipeline Status (Deferred Follow-Up):** Current LLM adapters are text/SSE-only; binary upload/serving (`POST/GET /api/companies/{companyId}/chat/media...`) and image/video generation tools require a separate media-pipeline sprint.
 
 <details>
 <summary>Chat cancellation implementation and verification</summary>

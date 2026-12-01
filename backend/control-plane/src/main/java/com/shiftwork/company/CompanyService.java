@@ -17,16 +17,23 @@ public class CompanyService {
 	private final CurrentUserService users;
 	private final CompanyRepository companies;
 	private final CompanyAccessAuthorizer authorizer;
+	private final CompanyWorkspaceService workspaceService;
 
 	@Autowired
-	public CompanyService(CurrentUserService users, CompanyRepository companies, CompanyAccessAuthorizer authorizer) {
+	public CompanyService(CurrentUserService users, CompanyRepository companies, CompanyAccessAuthorizer authorizer,
+		org.springframework.beans.factory.ObjectProvider<CompanyWorkspaceService> workspaceServiceProvider) {
 		this.users = users;
 		this.companies = companies;
 		this.authorizer = authorizer;
+		this.workspaceService = workspaceServiceProvider == null ? null : workspaceServiceProvider.getIfAvailable();
+	}
+
+	public CompanyService(CurrentUserService users, CompanyRepository companies, CompanyAccessAuthorizer authorizer) {
+		this(users, companies, authorizer, null);
 	}
 
 	CompanyService(CurrentUserService users, CompanyRepository companies) {
-		this(users, companies, new com.shiftwork.auth.company.OwnerOnlyCompanyAuthorizer(users, companies));
+		this(users, companies, new com.shiftwork.auth.company.OwnerOnlyCompanyAuthorizer(users, companies), null);
 	}
 
 	public UUID requireOwner(AuthenticatedUser user, UUID companyId) {
@@ -62,7 +69,11 @@ public class CompanyService {
 
 	CompanyProfile create(AuthenticatedUser user, String name, String goal) {
 		UUID ownerId = users.resolveOrCreateUserId(user);
-		return toProfile(companies.createOwnedCompany(ownerId, name.strip(), TextUtils.stripToNull(goal)));
+		var created = companies.createOwnedCompany(ownerId, name.strip(), TextUtils.stripToNull(goal));
+		if (workspaceService != null) {
+			workspaceService.ensureInitializedBestEffort(created.id(), created.name());
+		}
+		return toProfile(created);
 	}
 
 	List<CompanyProfile> list(AuthenticatedUser user) {
@@ -81,16 +92,31 @@ public class CompanyService {
 		return users.findUserId(user).flatMap(owner -> companies.openOwnedBy(companyId, owner))
 			.map(workspace -> {
 				var company = workspace.company();
+				var status = workspaceService == null ? null
+					: workspaceService.ensureInitializedStatus(company.id(), company.name());
 				return new CompanyWorkspace(company.id(), company.name(), company.goal(), company.createdAt(),
 					new CompanyWorkspace.Summary(workspace.agentCount(), workspace.taskCount(), workspace.documentCount()),
-					company.emergencyPausedAt(), company.emergencyPausedReason());
+					company.emergencyPausedAt(), company.emergencyPausedReason(), status);
 			});
 	}
 
-	Optional<CompanyProfile> update(AuthenticatedUser user, UUID companyId, String name, String goal) {
+	public Optional<CompanyProfile> update(AuthenticatedUser user, UUID companyId, String name, String goal) {
 		return users.findUserId(user)
 			.flatMap(ownerId -> companies.updateOwnedBy(companyId, ownerId, name.strip(), TextUtils.stripToNull(goal)))
 			.map(CompanyService::toProfile);
+	}
+
+	public List<CompanyRepository.CompanyMember> listMembers(AuthenticatedUser user, UUID companyId) {
+		requireOwner(user, companyId);
+		return companies.listMembers(companyId);
+	}
+
+	public List<CompanyRepository.CompanyMember> runtimeListMembers(UUID companyId) {
+		return companies.listMembers(companyId);
+	}
+
+	public boolean isMember(UUID companyId, UUID userId) {
+		return companies.isMember(companyId, userId);
 	}
 
 	private static CompanyProfile toProfile(CompanyRepository.Company company) {

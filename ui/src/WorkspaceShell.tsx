@@ -72,6 +72,7 @@ export function WorkspaceShell({
   companies,
   activeCompany,
   recentAgents = [],
+  tasksBadgeCount = 0,
   section,
   profile,
   onSelectCompany,
@@ -84,6 +85,7 @@ export function WorkspaceShell({
 }: {
   companies: Company[]
   recentAgents?: AgentRecent[]
+  tasksBadgeCount?: number
   activeCompany: Company | undefined
   section: WorkspaceSection
   profile: Profile
@@ -315,6 +317,11 @@ export function WorkspaceShell({
                   >
                     <NavIcon id={item.id} />
                     <span>{item.label}</span>
+                    {item.id === 'tasks' && tasksBadgeCount > 0 && (
+                      <span className="sidebar-nav__badge" aria-label={`${tasksBadgeCount} tasks need your input`}>
+                        {tasksBadgeCount}
+                      </span>
+                    )}
                   </a>
                 )
               })}

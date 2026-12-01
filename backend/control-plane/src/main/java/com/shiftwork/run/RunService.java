@@ -5,6 +5,7 @@ import com.shiftwork.api.ApiException;
 import com.shiftwork.audit.core.AuditService;
 import com.shiftwork.auth.AuthenticatedUser;
 import com.shiftwork.company.CompanyService;
+import com.shiftwork.company.CompanyWorkspaceService;
 import com.shiftwork.connection.ConnectionService;
 import com.shiftwork.connection.ProviderConnectionResolverService;
 import com.shiftwork.database.repository.TaskRunRepository;
@@ -17,6 +18,7 @@ import com.shiftwork.security.OutputRedactor;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -39,13 +41,29 @@ public class RunService {
 	private final org.springframework.beans.factory.ObjectProvider<List<RunLifecycleListener>> listeners;
 	private final CostBudgetService costBudgets;
 	private final AgentMemoryService agentMemories;
+	private final CompanyWorkspaceService workspaceService;
+	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWakeupService> wakeupServiceProvider;
+	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskContextPromptEnricher> promptEnricherProvider;
+	private final org.springframework.beans.factory.ObjectProvider<TaskRunSteeringRegistry> steeringRegistryProvider;
+	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskService> taskServiceProvider;
+	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWorkProductService> workProductServiceProvider;
+	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.tools.ToolGrantService> toolGrantServiceProvider;
+	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.governance.ApprovalService> approvalServiceProvider;
 
 	@org.springframework.beans.factory.annotation.Autowired
 	RunService(TaskRunRepository runs, AgentService agents, CompanyService companies, ConnectionService connections,
 		ProviderConnectionResolverService resolver, AuditService audit, OutputRedactor redactor, JsonMapper json,
 		org.springframework.beans.factory.ObjectProvider<List<RunLifecycleListener>> listeners,
 		org.springframework.beans.factory.ObjectProvider<CostBudgetService> costBudgetsProvider,
-		org.springframework.beans.factory.ObjectProvider<AgentMemoryService> agentMemoriesProvider) {
+		org.springframework.beans.factory.ObjectProvider<AgentMemoryService> agentMemoriesProvider,
+		org.springframework.beans.factory.ObjectProvider<CompanyWorkspaceService> workspaceServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWakeupService> wakeupServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskContextPromptEnricher> promptEnricherProvider,
+		org.springframework.beans.factory.ObjectProvider<TaskRunSteeringRegistry> steeringRegistryProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskService> taskServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWorkProductService> workProductServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.tools.ToolGrantService> toolGrantServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.governance.ApprovalService> approvalServiceProvider) {
 		this.runs = runs;
 		this.agents = agents;
 		this.companies = companies;
@@ -57,17 +75,73 @@ public class RunService {
 		this.listeners = listeners;
 		this.costBudgets = costBudgetsProvider == null ? null : costBudgetsProvider.getIfAvailable();
 		this.agentMemories = agentMemoriesProvider == null ? null : agentMemoriesProvider.getIfAvailable();
+		this.workspaceService = workspaceServiceProvider == null ? null : workspaceServiceProvider.getIfAvailable();
+		this.wakeupServiceProvider = wakeupServiceProvider;
+		this.promptEnricherProvider = promptEnricherProvider;
+		this.steeringRegistryProvider = steeringRegistryProvider;
+		this.taskServiceProvider = taskServiceProvider;
+		this.workProductServiceProvider = workProductServiceProvider;
+		this.toolGrantServiceProvider = toolGrantServiceProvider;
+		this.approvalServiceProvider = approvalServiceProvider;
+	}
+
+	RunService(TaskRunRepository runs, AgentService agents, CompanyService companies, ConnectionService connections,
+		ProviderConnectionResolverService resolver, AuditService audit, OutputRedactor redactor, JsonMapper json,
+		org.springframework.beans.factory.ObjectProvider<List<RunLifecycleListener>> listeners,
+		org.springframework.beans.factory.ObjectProvider<CostBudgetService> costBudgetsProvider,
+		org.springframework.beans.factory.ObjectProvider<AgentMemoryService> agentMemoriesProvider,
+		org.springframework.beans.factory.ObjectProvider<CompanyWorkspaceService> workspaceServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWakeupService> wakeupServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskContextPromptEnricher> promptEnricherProvider,
+		org.springframework.beans.factory.ObjectProvider<TaskRunSteeringRegistry> steeringRegistryProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskService> taskServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWorkProductService> workProductServiceProvider) {
+		this(runs, agents, companies, connections, resolver, audit, redactor, json, listeners,
+			costBudgetsProvider, agentMemoriesProvider, workspaceServiceProvider,
+			wakeupServiceProvider, promptEnricherProvider, steeringRegistryProvider, taskServiceProvider,
+			workProductServiceProvider, null, null);
+	}
+
+	RunService(TaskRunRepository runs, AgentService agents, CompanyService companies, ConnectionService connections,
+		ProviderConnectionResolverService resolver, AuditService audit, OutputRedactor redactor, JsonMapper json,
+		org.springframework.beans.factory.ObjectProvider<List<RunLifecycleListener>> listeners,
+		org.springframework.beans.factory.ObjectProvider<CostBudgetService> costBudgetsProvider,
+		org.springframework.beans.factory.ObjectProvider<AgentMemoryService> agentMemoriesProvider,
+		org.springframework.beans.factory.ObjectProvider<CompanyWorkspaceService> workspaceServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWakeupService> wakeupServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskContextPromptEnricher> promptEnricherProvider,
+		org.springframework.beans.factory.ObjectProvider<TaskRunSteeringRegistry> steeringRegistryProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskService> taskServiceProvider) {
+		this(runs, agents, companies, connections, resolver, audit, redactor, json, listeners,
+			costBudgetsProvider, agentMemoriesProvider, workspaceServiceProvider,
+			wakeupServiceProvider, promptEnricherProvider, steeringRegistryProvider, taskServiceProvider, null);
+	}
+
+	RunService(TaskRunRepository runs, AgentService agents, CompanyService companies, ConnectionService connections,
+		ProviderConnectionResolverService resolver, AuditService audit, OutputRedactor redactor, JsonMapper json,
+		org.springframework.beans.factory.ObjectProvider<List<RunLifecycleListener>> listeners,
+		org.springframework.beans.factory.ObjectProvider<CostBudgetService> costBudgetsProvider,
+		org.springframework.beans.factory.ObjectProvider<AgentMemoryService> agentMemoriesProvider,
+		org.springframework.beans.factory.ObjectProvider<CompanyWorkspaceService> workspaceServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWakeupService> wakeupServiceProvider,
+		org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskContextPromptEnricher> promptEnricherProvider,
+		org.springframework.beans.factory.ObjectProvider<TaskRunSteeringRegistry> steeringRegistryProvider) {
+		this(runs, agents, companies, connections, resolver, audit, redactor, json, listeners,
+			costBudgetsProvider, agentMemoriesProvider, workspaceServiceProvider,
+			wakeupServiceProvider, promptEnricherProvider, steeringRegistryProvider, null);
 	}
 
 	RunService(TaskRunRepository runs, AgentService agents, CompanyService companies, ConnectionService connections,
 		ProviderConnectionResolverService resolver, AuditService audit, OutputRedactor redactor, JsonMapper json,
 		org.springframework.beans.factory.ObjectProvider<List<RunLifecycleListener>> listeners) {
-		this(runs, agents, companies, connections, resolver, audit, redactor, json, listeners, null, null);
+		this(runs, agents, companies, connections, resolver, audit, redactor, json, listeners,
+			null, null, null, null, null, null);
 	}
 
 	public RunService(TaskRunRepository runs, AgentService agents, CompanyService companies, ConnectionService connections,
 		ProviderConnectionResolverService resolver, AuditService audit, OutputRedactor redactor, JsonMapper json) {
-		this(runs, agents, companies, connections, resolver, audit, redactor, json, null, null, null);
+		this(runs, agents, companies, connections, resolver, audit, redactor, json, null,
+			null, null, null, null, null, null);
 	}
 
 	@Transactional
@@ -96,17 +170,78 @@ public class RunService {
 		if (output == null || output.isBlank()) {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "A manual result is required");
 		}
+		if (Boolean.TRUE.equals(input.markTaskDone())) {
+			var taskService = taskServiceProvider == null ? null : taskServiceProvider.getIfAvailable();
+			if (taskService != null) {
+				taskService.assertReadyToDone(company, taskId);
+			}
+		}
+		TaskStatus priorStatus = task.status();
 		if (!runs.submit(company, selected, taskId, redactor.redact(output), redactor.redact(input.summary()),
 			Boolean.TRUE.equals(input.markTaskDone()))) throw manualConflict();
 		audit.record(company, current.agentId(), selected, owner, "run.completed", "RUN", selected, "Saved manual result");
+		evaluateTaskWakeProgress(company, taskId, current.agentId(), selected, RunStatus.SUCCEEDED);
+		if (Boolean.TRUE.equals(input.markTaskDone())) {
+			var taskService = taskServiceProvider == null ? null : taskServiceProvider.getIfAvailable();
+			if (taskService != null) {
+				taskService.onTaskTransitioned(company, taskId, priorStatus, TaskStatus.DONE,
+					TaskActivityActorType.USER, owner, null);
+			}
+		}
 		return find(company, selected);
 	}
 
+	@Transactional
+	public TaskRun startWakeupRun(UUID requestedByUserId, UUID companyId, UUID taskId, UUID agentId,
+		UUID chatThreadId, UUID sourceMessageId, UUID parentRunId, UUID traceId, int hopDepth,
+		RunTrigger trigger, String extraContext) {
+		TaskInput task = task(companyId, taskId);
+		return startInternal(requestedByUserId, companyId, task, new RunController.Start(agentId, null, false),
+			false, null, trigger == null ? RunTrigger.COMMENT_WAKE : trigger,
+			chatThreadId, sourceMessageId, parentRunId, traceId, hopDepth, extraContext);
+	}
+
+	public Optional<TaskRunRepository.ActiveTaskRunInfo> findActiveRunForTask(UUID companyId, UUID taskId) {
+		return runs.findActiveRunForTask(companyId, taskId);
+	}
+
+	@Transactional
+	public Optional<UUID> appendContextToQueuedTaskRun(UUID companyId, UUID taskId, UUID agentId,
+		String heading, String extraText) {
+		return runs.appendContextToQueuedTaskRun(companyId, taskId, agentId, heading, redactor.redact(extraText));
+	}
+
+	public boolean steerActiveRun(UUID runId, String payload) {
+		if (steeringRegistryProvider == null) return false;
+		TaskRunSteeringRegistry registry = steeringRegistryProvider.getIfAvailable();
+		return registry != null && registry.steer(runId, redactor.redact(payload));
+	}
+
 	private TaskRun start(UUID owner, UUID company, TaskInput task, RunController.Start input, boolean forceManual, Instant scheduledFor) {
+		return startInternal(owner, company, task, input, forceManual, scheduledFor,
+			scheduledFor == null ? RunTrigger.ON_DEMAND : RunTrigger.SCHEDULED,
+			null, null, null, null, 0, null);
+	}
+
+	private TaskRun startInternal(UUID owner, UUID company, TaskInput task, RunController.Start input,
+		boolean forceManual, Instant scheduledFor, RunTrigger trigger,
+		UUID chatThreadId, UUID chatMessageId, UUID parentRunId, UUID traceId, int hopDepth, String extraContext) {
 		companies.requireNotEmergencyPaused(company);
+		var taskService = taskServiceProvider == null ? null : taskServiceProvider.getIfAvailable();
+		if (taskService != null && task != null && task.id() != null) {
+			taskService.assertReadyToStartRun(company, task.id(), input.agentId());
+		}
 		if (task.activeRunId() != null) {
 			throw new ApiException(HttpStatus.CONFLICT, "TASK_ALREADY_RUNNING", "Task already has an active execution run",
 				java.util.Map.of("activeRunId", task.activeRunId()));
+		}
+		if (task.assigneeType() == TaskAssigneeType.USER && input.agentId() == null) {
+			throw ApiException.conflict("TASK_ASSIGNED_TO_HUMAN",
+				"Task is currently assigned to a human. Reassign to an active agent before starting a run.");
+		}
+		if (task.assigneeType() == TaskAssigneeType.USER && input.agentId() != null && trigger != RunTrigger.COMMENT_WAKE && trigger != RunTrigger.CLARIFICATION_ANSWERED) {
+			throw ApiException.conflict("TASK_ASSIGNED_TO_HUMAN",
+				"Task is currently assigned to a human. Reassign to an active agent before starting a run.");
 		}
 		UUID agentId = input.agentId() != null ? input.agentId() : task.agentId();
 		if (agentId == null) throw ApiException.conflict("AGENT_REQUIRED", "Assign an agent before starting a run");
@@ -128,24 +263,45 @@ public class RunService {
 		boolean offline = !manual && "RUNNER_OFFLINE".equals(resolution.blockedReason());
 		UUID runner = connection == null || manual ? null : agent.settings().runnerId() == null ?
 			connection.runnerId() : agent.settings().runnerId();
-		boolean serverExecuted = !manual && connection != null
-			&& (connection.authKind() == ConnectionAuthKind.CLOUD_SIWC_OAUTH
-				|| connection.authKind() == ConnectionAuthKind.SERVER_API_KEY
-				|| (connection.authKind().isLocalCliSubscription() && runner == null));
-		RunStatus status = manual ? RunStatus.AWAITING_MANUAL :
-			connection == null ? RunStatus.QUEUED_NO_CONNECTION :
-			serverExecuted ? RunStatus.QUEUED : RunStatus.AWAITING_LOCAL_RUNNER;
+		var route = resolveExecutionRoute(connection, runner, manual, offline);
 		UUID id = UUID.randomUUID();
 		Instant now = Instant.now();
-		var packet = manual ? packet(id, task, agent, now) : null;
+		var packet = manual ? packet(id, task, agent, now, extraContext) : null;
 		var saved = runs.insert(new TaskRunRepository.Start(id, company, task.id(), agentId, owner, agent.responsibleUserId(),
 			connection == null ? null : connection.id(), runner, manual || connection == null ? ProviderKind.MANUAL : connection.provider(),
 			manual || connection == null ? ConnectionAuthKind.MANUAL_HANDOFF : connection.authKind(),
 			manual || connection == null ? BillingModel.MANUAL_UNKNOWN : resolution.billingModel(),
-			status, scheduledFor == null ? RunTrigger.ON_DEMAND : RunTrigger.SCHEDULED, offline ? RunFailureKind.RUNNER_OFFLINE : null, manual ? null : agent.settings().modelId(), packet,
-			manual ? null : localPayload(id, task, agent, connection), now, override, scheduledFor));
+			route.status(), trigger, route.initialFailureKind(), manual ? null : agent.settings().modelId(), packet,
+			manual ? null : localPayload(id, task, agent, connection, extraContext), now, override, scheduledFor,
+			chatThreadId, chatMessageId, parentRunId, traceId == null ? id : traceId, hopDepth, task.contractVersion()));
 		audit.record(company, agentId, id, owner, "run.created", "RUN", id, "Created task run");
 		return saved;
+	}
+
+	private record ExecutionRoute(boolean serverExecuted, RunStatus status, RunFailureKind initialFailureKind) {}
+
+	private ExecutionRoute resolveExecutionRoute(ProviderConnectionResolver.ConnectionSummary connection, UUID runner,
+		boolean manual, boolean blockedRunnerOffline) {
+		if (manual) {
+			return new ExecutionRoute(false, RunStatus.AWAITING_MANUAL, null);
+		}
+		if (connection == null) {
+			return new ExecutionRoute(false, RunStatus.QUEUED_NO_CONNECTION, blockedRunnerOffline ? RunFailureKind.RUNNER_OFFLINE : null);
+		}
+		var caps = connections.capabilities();
+		boolean localChatGpt = caps != null && caps.localChatGptLoginAvailable();
+		boolean localCli = caps != null && caps.localClaudeLoginAvailable();
+		boolean consumerForbidden = com.shiftwork.adapter.acp.AcpEngineRegistry.isConsumerOAuthForbiddenOnServer(connection.authKind());
+		boolean serverExecuted = connection.authKind() == ConnectionAuthKind.CLOUD_SIWC_OAUTH
+			|| connection.authKind() == ConnectionAuthKind.SERVER_API_KEY
+			|| (connection.authKind() == ConnectionAuthKind.LOCAL_CHATGPT_SUBSCRIPTION && runner == null && localChatGpt)
+			|| (connection.authKind().isLocalCliSubscription() && runner == null && consumerForbidden && localCli);
+		RunStatus status = serverExecuted ? RunStatus.QUEUED : RunStatus.AWAITING_LOCAL_RUNNER;
+		RunFailureKind initialFailure = blockedRunnerOffline
+			|| (connection.authKind().isLocalCliSubscription() && !serverExecuted && runner == null)
+			? RunFailureKind.RUNNER_OFFLINE
+			: null;
+		return new ExecutionRoute(serverExecuted, status, initialFailure);
 	}
 
 	@Transactional
@@ -164,22 +320,23 @@ public class RunService {
 		var settings = agent.settings();
 		UUID id = UUID.randomUUID();
 		String brief = prompt == null || prompt.isBlank() ? "Reply with a short message confirming this connection works." : prompt;
+		String engineId = com.shiftwork.adapter.acp.AcpEngineRegistry.resolveEngineId(
+			connection == null ? settings.provider() : connection.provider(), settings.engineId());
+		boolean allowWrite = settings.permissions() == null || settings.permissions().canEditDocs();
 		var payload = new RunnerProtocol.RunPayload(id, company, agentId, null, null,
 			"Connection smoke test", "", redactor.redact(brief), settings.provider(),
 			connection == null ? null : connection.authKind(),
-			settings.modelId(), settings.thinkingEffort(), false, settings.timeoutSec(), settings.graceSec());
+			settings.modelId(), settings.thinkingEffort(), false, settings.timeoutSec(), settings.graceSec())
+			.withAcp(new RunnerProtocol.AcpExecutionContext(
+				engineId, null, null, RunSpillService.DEFAULT_INLINE_CAP_BYTES, allowWrite));
 		UUID runner = connection == null ? null : settings.runnerId() == null ? connection.runnerId() : settings.runnerId();
-		boolean serverExecuted = connection != null
-			&& (connection.authKind() == ConnectionAuthKind.CLOUD_SIWC_OAUTH
-				|| connection.authKind() == ConnectionAuthKind.SERVER_API_KEY
-				|| (connection.authKind().isLocalCliSubscription() && runner == null));
-		RunStatus status = connection == null ? RunStatus.QUEUED_NO_CONNECTION :
-			serverExecuted ? RunStatus.QUEUED : RunStatus.AWAITING_LOCAL_RUNNER;
+		boolean blockedOffline = "RUNNER_OFFLINE".equals(resolution.blockedReason());
+		var route = resolveExecutionRoute(connection, runner, false, blockedOffline);
 		var saved = runs.insert(new TaskRunRepository.Start(id, company, null, agentId, owner, agent.responsibleUserId(),
 			connection == null ? null : connection.id(), runner, connection == null ? settings.provider() : connection.provider(),
 			connection == null ? ConnectionAuthKind.MANUAL_HANDOFF : connection.authKind(),
 			connection == null ? BillingModel.MANUAL_UNKNOWN : resolution.billingModel(),
-			status, RunTrigger.TEST, null, settings.modelId(), null, payload, Instant.now(), null, null));
+			route.status(), RunTrigger.TEST, route.initialFailureKind(), settings.modelId(), null, payload, Instant.now(), null, null));
 		audit.record(company, agentId, id, owner, "run.created", "RUN", id, "Created connection smoke test");
 		return saved;
 	}
@@ -233,16 +390,18 @@ public class RunService {
 		var snapshot = pending.payload();
 		if (connection == null || connection.provider() != snapshot.provider()) return;
 
+		String engineId = com.shiftwork.adapter.acp.AcpEngineRegistry.resolveEngineId(connection.provider(), agent.settings().engineId());
+		boolean allowWrite = agent.settings().permissions() == null || agent.settings().permissions().canEditDocs();
 		var payload = new RunnerProtocol.RunPayload(snapshot.runId(), snapshot.companyId(), snapshot.agentId(),
 			snapshot.taskId(), snapshot.taskKey(), snapshot.title(), snapshot.compiledInstructions(), snapshot.promptBody(),
 			connection.provider(), connection.authKind(), snapshot.model(), snapshot.thinkingEffort(),
-			snapshot.webSearchEnabled() && connection.capabilities().supportsWebSearch(), snapshot.timeoutSec(), snapshot.graceSec());
+			snapshot.webSearchEnabled() && connection.capabilities().supportsWebSearch(), snapshot.timeoutSec(), snapshot.graceSec())
+			.withAcp(snapshot.acp() != null ? snapshot.acp()
+				: new RunnerProtocol.AcpExecutionContext(engineId, null, null, RunSpillService.DEFAULT_INLINE_CAP_BYTES, allowWrite));
 		UUID runner = agent.settings().runnerId() == null ? connection.runnerId() : agent.settings().runnerId();
-		boolean serverExecuted = connection.authKind() == ConnectionAuthKind.CLOUD_SIWC_OAUTH
-			|| connection.authKind() == ConnectionAuthKind.SERVER_API_KEY
-			|| (connection.authKind().isLocalCliSubscription() && runner == null);
+		var route = resolveExecutionRoute(connection, runner, false, "RUNNER_OFFLINE".equals(resolution.blockedReason()));
 		runs.activateDispatch(candidate.runId(), connection.id(), runner,
-			serverExecuted ? RunStatus.QUEUED : RunStatus.AWAITING_LOCAL_RUNNER, resolution.billingModel(), payload);
+			route.status(), resolution.billingModel(), payload);
 		audit.record(company, candidate.agentId(), candidate.runId(), null, "run.queued_for_runner", "RUN",
 			candidate.runId(), "Connection available for queued run");
 	}
@@ -265,25 +424,25 @@ public class RunService {
 		UUID runId = UUID.randomUUID();
 		UUID effectiveTraceId = traceId == null ? runId : traceId;
 		UUID runner = connection == null ? null : settings.runnerId() == null ? connection.runnerId() : settings.runnerId();
-		boolean serverExecuted = connection != null
-			&& (connection.authKind() == ConnectionAuthKind.CLOUD_SIWC_OAUTH
-				|| connection.authKind() == ConnectionAuthKind.SERVER_API_KEY
-				|| (connection.authKind().isLocalCliSubscription() && runner == null));
-		RunStatus status = connection == null ? RunStatus.QUEUED_NO_CONNECTION :
-			serverExecuted ? RunStatus.QUEUED : RunStatus.AWAITING_LOCAL_RUNNER;
+		var route = resolveExecutionRoute(connection, runner, false, "RUNNER_OFFLINE".equals(resolution.blockedReason()));
+		String engineId = com.shiftwork.adapter.acp.AcpEngineRegistry.resolveEngineId(
+			connection == null ? settings.provider() : connection.provider(), settings.engineId());
+		boolean allowWrite = settings.permissions() == null || settings.permissions().canEditDocs();
 		var payload = new RunnerProtocol.RunPayload(runId, companyId, agentId, null, null,
 			redactor.redact(title), redactor.redact(compiledInstructions), redactor.redact(promptBody),
 			connection == null ? settings.provider() : connection.provider(),
 			connection == null ? ConnectionAuthKind.MANUAL_HANDOFF : connection.authKind(),
 			settings.modelId(), settings.thinkingEffort(),
 			settings.permissions().canWebSearch() && (connection == null || connection.capabilities().supportsWebSearch()),
-			settings.timeoutSec(), settings.graceSec());
+			settings.timeoutSec(), settings.graceSec())
+			.withAcp(new RunnerProtocol.AcpExecutionContext(
+				engineId, null, null, RunSpillService.DEFAULT_INLINE_CAP_BYTES, allowWrite));
 		var saved = runs.insert(new TaskRunRepository.Start(runId, companyId, null, agentId, requestedByUserId,
 			agent.responsibleUserId(), connection == null ? null : connection.id(), runner,
 			connection == null ? settings.provider() : connection.provider(),
 			connection == null ? ConnectionAuthKind.MANUAL_HANDOFF : connection.authKind(),
 			connection == null ? BillingModel.MANUAL_UNKNOWN : resolution.billingModel(),
-			status, trigger, null, settings.modelId(), null, payload, Instant.now(), null, null,
+			route.status(), trigger, route.initialFailureKind(), settings.modelId(), null, payload, Instant.now(), null, null,
 			chatThreadId, chatMessageId, parentRunId, effectiveTraceId, hopDepth));
 		audit.record(companyId, agentId, runId, requestedByUserId, "run.created", "RUN", runId, "Created chat run");
 		return saved;
@@ -291,7 +450,13 @@ public class RunService {
 
 	@Transactional
 	List<TaskRunRepository.ServerRunClaim> claimServerRuns(int limit, boolean localCodex, boolean cloudSiwc, boolean serverApiKey) {
-		var claimed = runs.claimServerRuns(limit, localCodex, cloudSiwc, serverApiKey);
+		return claimServerRuns(limit, localCodex, localCodex, cloudSiwc, serverApiKey);
+	}
+
+	@Transactional
+	List<TaskRunRepository.ServerRunClaim> claimServerRuns(int limit, boolean localChatGpt, boolean localCli,
+		boolean cloudSiwc, boolean serverApiKey) {
+		var claimed = runs.claimServerRuns(limit, localChatGpt, localCli, cloudSiwc, serverApiKey);
 		for (var item : claimed) {
 			notifyStarted(item.companyId(), item.runId());
 		}
@@ -312,8 +477,72 @@ public class RunService {
 	public void reapExpiredServerRuns() {
 		var reaped = runs.reapExpiredServerRuns(50);
 		for (var item : reaped) {
+			if (item.taskId() != null) {
+				evaluateTaskWakeProgress(item.companyId(), item.taskId(), item.agentId(), item.runId(), RunStatus.TIMED_OUT);
+			}
+			if (workspaceService != null) {
+				afterCommit(() -> workspaceService.pruneCompanyWorktrees(item.companyId()));
+			}
 			notifyCompleted(item.companyId(), item.runId(), RunStatus.TIMED_OUT, null,
 				item.failureMessage(), null, null);
+		}
+	}
+
+	WorkspaceRef prepareServerRunWorkspace(UUID companyId, UUID runId) {
+		if (workspaceService == null) return null;
+		try {
+			WorkspaceRef ref = workspaceService.prepareRunWorktree(companyId, runId);
+			runs.markRunWorkspaceProvisioned(runId, ref.baseBranch(), ref.baseCommitSha(), ref.branchName(),
+				"workspaces/" + companyId + "/worktrees/" + runId);
+			return ref;
+		} catch (RuntimeException ex) {
+			runs.markRunWorkspaceFailed(runId, "Could not provision isolated run workspace");
+			throw ex;
+		}
+	}
+
+	@Transactional
+	public RunnerProtocol.WorkspaceContext runnerWorkspaceContext(RunnerProtocol.Principal runner, UUID companyId) {
+		requireRunnerCompanyAccess(runner, companyId);
+		if (workspaceService == null) {
+			throw ApiException.notFound();
+		}
+		var info = workspaceService.ensureInitializedAndInspect(companyId, null);
+		return new RunnerProtocol.WorkspaceContext(info.mode().name(), info.defaultBranch(), info.headCommitSha(),
+			null, companyId.toString());
+	}
+
+	@Transactional
+	public byte[] runnerWorkspaceBundle(RunnerProtocol.Principal runner, UUID companyId) {
+		requireRunnerCompanyAccess(runner, companyId);
+		if (workspaceService == null) {
+			throw ApiException.notFound();
+		}
+		return workspaceService.createRunnerBundle(companyId);
+	}
+
+	@Transactional
+	public RunnerWorkspaceController.UploadedBundleOutcome importRunnerRunBundle(
+		RunnerProtocol.Principal runner, UUID runId, byte[] bundleBytes) {
+		var lease = lease(runner, runId);
+		if (bundleBytes == null || bundleBytes.length == 0 || bundleBytes.length > 64 * 1024 * 1024) {
+			throw invalidRunnerInput("Run bundle must be between 1 byte and 64 MB");
+		}
+		if (workspaceService == null) {
+			throw ApiException.notFound();
+		}
+		String headCommitSha = workspaceService.importRunnerRunBundle(lease.companyId(), runId, bundleBytes);
+		String runBranch = com.shiftwork.workspace.GitExecutionWorkspaceManager.runBranchName(runId);
+		return new RunnerWorkspaceController.UploadedBundleOutcome(runBranch, headCommitSha);
+	}
+
+	private void requireRunnerCompanyAccess(RunnerProtocol.Principal runner, UUID companyId) {
+		if (runner == null || !runs.lockRunner(runner)) {
+			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_RUNNER_CREDENTIAL", "Runner authentication failed");
+		}
+		if ((runner.companyId() != null && !runner.companyId().equals(companyId))
+			|| !runs.hasCompanyAccessForRunner(companyId, runner.ownerUserId())) {
+			throw ApiException.notFound();
 		}
 	}
 
@@ -344,7 +573,46 @@ public class RunService {
 			return false;
 		}
 		RunStatus effective = applied.get();
+		if (workspaceService != null) {
+			boolean succeeded = effective == RunStatus.SUCCEEDED;
+			boolean cancelled = effective == RunStatus.CANCELLED;
+			try {
+				var metaOpt = runs.findWorkspaceMetadata(companyId, runId);
+				var release = workspaceService.releaseRunWorktree(companyId, runId, !cancelled, true);
+				String baseSha = metaOpt.map(TaskRunRepository.RunWorkspaceMetadata::baseCommitSha).orElse(null);
+				boolean hasCommits = release.headCommitSha() != null
+					&& !release.headCommitSha().isBlank()
+					&& !release.headCommitSha().equals(baseSha);
+				RunWorkspaceState terminalWorkspaceState = succeeded
+					? RunWorkspaceState.COMPLETED_UNMERGED
+					: cancelled
+						? RunWorkspaceState.PRUNED
+						: (hasCommits ? RunWorkspaceState.COMPLETED_UNMERGED : RunWorkspaceState.PRUNED);
+				runs.markRunWorkspaceCompleted(
+					runId,
+					terminalWorkspaceState,
+					release.headCommitSha(),
+					release.worktreeRemoved() ? Instant.now() : null
+				);
+				if (!cancelled && taskId != null && workProductServiceProvider != null) {
+					var wpService = workProductServiceProvider.getIfAvailable();
+					if (wpService != null) {
+						String runBranch = metaOpt.map(TaskRunRepository.RunWorkspaceMetadata::runBranch)
+							.orElse(release.runBranch());
+						String headSha = release.headCommitSha();
+						afterCommit(() -> {
+							try {
+								wpService.recordRunCompletionProducts(
+									companyId, taskId, runId, agentId, baseSha, runBranch,
+									headSha, null, null, false, effective);
+							} catch (RuntimeException ignored) {}
+						});
+					}
+				}
+			} catch (RuntimeException ignored) {}
+		}
 		audit.record(companyId, agentId, runId, null, "run.completed", "RUN", runId, "Server run finished");
+		evaluateTaskWakeProgress(companyId, taskId, agentId, runId, effective);
 		if (costBudgets != null) {
 			costBudgets.checkCircuitBreaker(companyId, agentId, billingModel);
 		}
@@ -362,16 +630,30 @@ public class RunService {
 			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_RUNNER_CREDENTIAL", "Runner authentication failed");
 		}
 		var claimed = runs.claim(runner.runnerId(), limit, providers);
+		var enriched = new java.util.ArrayList<RunnerProtocol.RunPayload>(claimed.size());
 		for (var item : claimed) {
-			notifyStarted(item.companyId(), item.runId());
+			var payload = item;
+			if (workspaceService != null) {
+				try {
+					var ctx = workspaceService.ensureRunnerContext(item.companyId(), item.runId());
+					runs.markRunWorkspaceProvisioned(item.runId(), ctx.baseBranch(), ctx.baseCommitSha(),
+						ctx.runBranch(), "workspaces/" + item.companyId() + "/worktrees/" + item.runId());
+					payload = payload.withWorkspace(ctx);
+				} catch (RuntimeException ex) {
+					runs.markRunWorkspaceFailed(item.runId(), "Could not prepare workspace metadata");
+				}
+			}
+			payload = enrichPayloadWithAcp(payload);
+			enriched.add(payload);
+			notifyStarted(payload.companyId(), payload.runId());
 		}
-		return claimed;
+		return List.copyOf(enriched);
 	}
 
 	@Transactional
 	boolean events(RunnerProtocol.Principal runner, UUID run, List<RunnerRunController.Event> events) {
 		var lease = lease(runner, run);
-		if (lease.status() != RunStatus.RUNNING) {
+		if (lease.status() != RunStatus.RUNNING && lease.status() != RunStatus.AWAITING_APPROVAL) {
 			throw ApiException.conflict("RUN_NOT_RUNNING", "Run no longer accepts events");
 		}
 		var safe = events.stream().map(event -> new TaskRunRepository.Event(event.sequence(), event.eventType(),
@@ -391,8 +673,21 @@ public class RunService {
 			&& status != RunStatus.CANCELLED && status != RunStatus.TIMED_OUT) {
 			throw invalidRunnerInput("A terminal status is required");
 		}
+		var usage = input.usage();
+		if (usage != null && usage.inputTokens() != null && usage.cachedInputTokens() != null
+			&& usage.cachedInputTokens() > usage.inputTokens()) {
+			throw invalidRunnerInput("Cached token count cannot exceed input token count");
+		}
 		if (lease.status() != RunStatus.RUNNING) {
-			if (lease.status() == status) return find(lease.companyId(), run);
+			if (lease.status() == status) {
+				if (status == RunStatus.CANCELLED && usage != null) {
+					runs.recordLateUsage(run, usage.inputTokens(), usage.cachedInputTokens(), usage.outputTokens());
+				}
+				if (status == RunStatus.CANCELLED && input.workspace() != null) {
+					runs.markRunWorkspaceCompleted(run, RunWorkspaceState.PRUNED, input.workspace().headCommitSha(), Instant.now());
+				}
+				return find(lease.companyId(), run);
+			}
 			throw ApiException.conflict("RUN_NOT_RUNNING", "Run has already finished");
 		}
 		var failure = switch (status) {
@@ -400,19 +695,52 @@ public class RunService {
 			case CANCELLED -> RunFailureKind.CANCELLED;
 			default -> input.failureKind() == null ? RunFailureKind.UNKNOWN : input.failureKind();
 		};
-		var usage = input.usage();
-		if (usage != null && usage.inputTokens() != null && usage.cachedInputTokens() != null
-			&& usage.cachedInputTokens() > usage.inputTokens()) {
-			throw invalidRunnerInput("Cached token count cannot exceed input token count");
-		}
 		String redactedOutput = redactor.redact(input.outputText());
 		String redactedFailure = redactor.redact(input.failureMessage());
 		RunStatus effective = runs.complete(run, lease, new TaskRunRepository.Result(status, failure, redactor.redact(input.summary()),
 			redactedOutput, redactedFailure, input.retryAfterSec(),
 			usage == null ? null : usage.inputTokens(), usage == null ? null : usage.cachedInputTokens(),
 			usage == null ? null : usage.outputTokens()));
+		if (input.workspace() != null) {
+			boolean hasHead = input.workspace().headCommitSha() != null && !input.workspace().headCommitSha().isBlank();
+			boolean hasCommits = Boolean.TRUE.equals(input.workspace().hasChanges())
+				|| (hasHead && !input.workspace().headCommitSha().equals(input.workspace().baseCommitSha()));
+			RunWorkspaceState wsState = effective == RunStatus.SUCCEEDED
+				? RunWorkspaceState.COMPLETED_UNMERGED
+				: effective == RunStatus.CANCELLED
+					? RunWorkspaceState.PRUNED
+					: (hasCommits ? RunWorkspaceState.COMPLETED_UNMERGED : RunWorkspaceState.PRUNED);
+			runs.markRunWorkspaceCompleted(run, wsState, input.workspace().headCommitSha(), Instant.now());
+		}
 		var saved = find(lease.companyId(), run);
+		if (input.workspace() != null && effective != RunStatus.CANCELLED && lease.taskId() != null
+			&& workProductServiceProvider != null) {
+			var wpService = workProductServiceProvider.getIfAvailable();
+			if (wpService != null) {
+				var metaOpt = runs.findWorkspaceMetadata(lease.companyId(), run);
+				String baseSha = input.workspace().baseCommitSha() != null
+					? input.workspace().baseCommitSha()
+					: metaOpt.map(TaskRunRepository.RunWorkspaceMetadata::baseCommitSha).orElse(null);
+				String runBranch = input.workspace().runBranch() != null
+					? input.workspace().runBranch()
+					: metaOpt.map(TaskRunRepository.RunWorkspaceMetadata::runBranch).orElse(null);
+				UUID companyId = lease.companyId();
+				UUID taskId = lease.taskId();
+				UUID agentId = saved.agentId();
+				var wsPayload = input.workspace();
+				afterCommit(() -> {
+					try {
+						wpService.recordRunCompletionProducts(
+							companyId, taskId, run, agentId,
+							baseSha, runBranch, wsPayload.headCommitSha(),
+							wsPayload.commits(), wsPayload.diffStat(),
+							Boolean.TRUE.equals(wsPayload.hasChanges()), effective);
+					} catch (RuntimeException ignored) {}
+				});
+			}
+		}
 		audit.record(lease.companyId(), saved.agentId(), run, null, "run.completed", "RUN", run, "Local run finished");
+		evaluateTaskWakeProgress(lease.companyId(), lease.taskId(), saved.agentId(), run, effective);
 		String notifyOutput = effective == RunStatus.CANCELLED ? null : redactedOutput;
 		String notifyFailure = effective == RunStatus.CANCELLED && (redactedFailure == null || redactedFailure.isBlank())
 			? "Stopped by owner." : redactedFailure;
@@ -472,6 +800,14 @@ public class RunService {
 		}
 	}
 
+	public TaskRun getForAgentRun(UUID companyId, UUID runId) {
+		return find(companyId, runId);
+	}
+
+	TaskRunRepository.Lease requireActiveRunnerLease(RunnerProtocol.Principal runner, UUID run) {
+		return lease(runner, run);
+	}
+
 	private TaskRunRepository.Lease lease(RunnerProtocol.Principal runner, UUID run) {
 		if (!runs.lockRunner(runner)) {
 			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_RUNNER_CREDENTIAL", "Runner authentication failed");
@@ -518,8 +854,16 @@ public class RunService {
 		return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_INPUT", message);
 	}
 
+	private void evaluateTaskWakeProgress(UUID companyId, UUID taskId, UUID agentId, UUID runId, RunStatus status) {
+		if (taskId == null || wakeupServiceProvider == null) return;
+		var wakeupService = wakeupServiceProvider.getIfAvailable();
+		if (wakeupService != null) {
+			wakeupService.onTaskRunTerminal(companyId, taskId, agentId, runId, status);
+		}
+	}
+
 	private RunnerProtocol.RunPayload localPayload(UUID run, TaskInput task, AgentProfile agent,
-		ProviderConnectionResolver.ConnectionSummary connection) {
+		ProviderConnectionResolver.ConnectionSummary connection, String extraContext) {
 		var instructions = new StringBuilder();
 		for (var file : runs.instructions(agent.id())) append(instructions, file.filename(), file.content());
 		if (agentMemories != null) {
@@ -527,29 +871,227 @@ public class RunService {
 				append(instructions, "Working memory · " + memory.memoryKey(), memory.content());
 			}
 		}
+		if (task.issueKey() != null && !task.issueKey().isBlank()) {
+			append(instructions, "Git Commit Trailers",
+				"When creating Git commits in the run worktree, include these trailers at the bottom of your commit message:\n"
+					+ "Shiftwork-Task: " + task.issueKey() + "\n"
+					+ "Shiftwork-Run: " + run);
+		}
 		var prompt = new StringBuilder();
 		append(prompt, "Company goal", task.companyGoal());
 		append(prompt, "Task", task.description());
+		append(prompt, "Acceptance criteria", task.acceptanceCriteria());
 		appendDocuments(prompt, runs.linkedDocuments(agent.companyId(), task.id()));
+		if (promptEnricherProvider != null) {
+			var enricher = promptEnricherProvider.getIfAvailable();
+			if (enricher != null) {
+				String blackboardSection = enricher.buildTaskContextSection(agent.companyId(), task.id());
+				if (!blackboardSection.isBlank()) {
+					prompt.append("\n\n").append(blackboardSection);
+				}
+			}
+		}
+		append(prompt, "Wakeup / Clarification Context", extraContext);
 		var settings = agent.settings();
-		return new RunnerProtocol.RunPayload(run, agent.companyId(), agent.id(), task.id(), task.issueKey(),
+		String engineId = com.shiftwork.adapter.acp.AcpEngineRegistry.resolveEngineId(settings.provider(), settings.engineId());
+		boolean allowWrite = settings.permissions() == null || settings.permissions().canEditDocs();
+		var base = new RunnerProtocol.RunPayload(run, agent.companyId(), agent.id(), task.id(), task.issueKey(),
 			redactor.redact(task.title()), redactor.redact(instructions.toString()), redactor.redact(prompt.toString()),
 			settings.provider(), connection == null ? null : connection.authKind(), settings.modelId(), settings.thinkingEffort(),
 			settings.permissions().canWebSearch() && (connection == null || connection.capabilities().supportsWebSearch()),
 			settings.timeoutSec(), settings.graceSec());
+		return base.withAcp(new RunnerProtocol.AcpExecutionContext(
+			engineId, null, null, RunSpillService.DEFAULT_INLINE_CAP_BYTES, allowWrite));
 	}
 
-	private TaskRun.ManualPacket packet(UUID run, TaskInput task, AgentProfile agent, Instant now) {
+	private RunnerProtocol.RunPayload enrichPayloadWithAcp(RunnerProtocol.RunPayload payload) {
+		String configuredEngine = null;
+		boolean allowWrite = true;
+		try {
+			var settings = agents.runtimeAgent(payload.companyId(), payload.agentId()).settings();
+			configuredEngine = settings.engineId();
+			allowWrite = settings.permissions() == null || settings.permissions().canEditDocs();
+		} catch (RuntimeException ignored) {}
+		String engineId = com.shiftwork.adapter.acp.AcpEngineRegistry.resolveEngineId(payload.provider(), configuredEngine);
+		String resumeSessionId = runs.findAcpSessionId(payload.runId()).orElse(null);
+		String mcpToken = null;
+		var grants = toolGrantServiceProvider == null ? null : toolGrantServiceProvider.getIfAvailable();
+		if (grants != null) {
+			try {
+				long minTtlSec = Math.max(900L, (long) payload.timeoutSec() + payload.graceSec() + 600L);
+				mcpToken = grants.mintAgentRunToken(payload.runId(), payload.agentId(), minTtlSec).orElse(null);
+			} catch (RuntimeException ignored) {}
+		}
+		return payload.withAcp(new RunnerProtocol.AcpExecutionContext(
+			engineId, resumeSessionId, mcpToken, RunSpillService.DEFAULT_INLINE_CAP_BYTES, allowWrite));
+	}
+
+	@Transactional
+	void recordServerAcpSession(UUID runId, String engineId, String sessionId,
+		com.shiftwork.domain.AcpModels.RuntimePhase phase) {
+		runs.updateAcpMetadata(runId, engineId, sessionId, phase);
+	}
+
+	@Transactional
+	com.shiftwork.domain.ApprovalModels.ApprovalRequest requestServerApproval(UUID companyId, UUID runId, UUID taskId,
+		UUID agentId, String summary, Object payload, String riskTier, String acpPermissionRequestId) {
+		var approvals = approvalServiceProvider == null ? null : approvalServiceProvider.getIfAvailable();
+		if (approvals == null) {
+			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "APPROVALS_UNAVAILABLE", "Approval service unavailable");
+		}
+		var created = approvals.createAcpPermissionApproval(
+			companyId, agentId, runId, taskId,
+			com.shiftwork.domain.ApprovalModels.ApprovalActionKind.TOOL_PERMISSION,
+			summary, payload, riskTier == null ? "MEDIUM" : riskTier, acpPermissionRequestId);
+		pauseRunForApproval(companyId, runId, created.id(), true, summary);
+		return created;
+	}
+
+	Optional<com.shiftwork.domain.ApprovalModels.ApprovalRequest> findServerApproval(
+		UUID companyId, UUID runId, UUID approvalId) {
+		var approvals = approvalServiceProvider == null ? null : approvalServiceProvider.getIfAvailable();
+		if (approvals == null) return Optional.empty();
+		return approvals.findForRun(companyId, runId, approvalId);
+	}
+
+	boolean allowWorkspaceWriteForAgent(UUID companyId, UUID agentId) {
+		try {
+			var permissions = agents.runtimeAgent(companyId, agentId).settings().permissions();
+			return permissions == null || permissions.canEditDocs();
+		} catch (RuntimeException ex) {
+			return true;
+		}
+	}
+
+	String resolveEngineIdForAgent(UUID companyId, UUID agentId, ProviderKind provider, RunnerProtocol.AcpExecutionContext acp) {
+		if (acp != null && acp.engineId() != null && !acp.engineId().isBlank()) {
+			return acp.engineId();
+		}
+		try {
+			return com.shiftwork.adapter.acp.AcpEngineRegistry.resolveEngineId(
+				provider, agents.runtimeAgent(companyId, agentId).settings().engineId());
+		} catch (RuntimeException ex) {
+			return com.shiftwork.adapter.acp.AcpEngineRegistry.defaultEngineIdFor(provider);
+		}
+	}
+
+	@Transactional
+	void updateRunnerAcpSession(RunnerProtocol.Principal runner, UUID runId, String engineId, String sessionId,
+		com.shiftwork.domain.AcpModels.RuntimePhase phase) {
+		lease(runner, runId);
+		runs.updateAcpMetadata(runId, engineId, sessionId, phase);
+	}
+
+	@Transactional
+	com.shiftwork.domain.ApprovalModels.ApprovalRequest requestRunnerApproval(RunnerProtocol.Principal runner, UUID runId,
+		RunnerRunController.CreateRunnerApprovalRequest input) {
+		var lease = lease(runner, runId);
+		if (lease.status() != RunStatus.RUNNING) {
+			throw ApiException.conflict("RUN_NOT_RUNNING", "Run must be running to escalate approval");
+		}
+		var approvals = approvalServiceProvider == null ? null : approvalServiceProvider.getIfAvailable();
+		if (approvals == null) {
+			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "APPROVALS_UNAVAILABLE", "Approval service unavailable");
+		}
+		var current = find(lease.companyId(), runId);
+		var created = approvals.createAcpPermissionApproval(
+			lease.companyId(),
+			current.agentId(),
+			runId,
+			lease.taskId(),
+			com.shiftwork.domain.ApprovalModels.ApprovalActionKind.TOOL_PERMISSION,
+			input.summary(),
+			input.payload(),
+			input.riskTier() == null ? "MEDIUM" : input.riskTier(),
+			input.acpPermissionRequestId()
+		);
+		boolean inPlace = input.inPlace() == null || Boolean.TRUE.equals(input.inPlace());
+		runs.pauseRunForApproval(lease.companyId(), runId, created.id(), inPlace);
+		int seq = runs.nextServerStatusSequence(runId);
+		try {
+			String payloadJson = json.writeValueAsString(java.util.Map.of(
+				"status", "AWAITING_APPROVAL",
+				"runtimePhase", com.shiftwork.domain.AcpModels.RuntimePhase.AWAITING_APPROVAL.name(),
+				"approvalId", created.id().toString(),
+				"summary", redactor.redact(input.summary())));
+			runs.saveEvents(runId, List.of(new TaskRunRepository.Event(seq, "status", payloadJson, Instant.now())));
+			notifyEvent(runId, "status", payloadJson);
+		} catch (RuntimeException ignored) {}
+		return created;
+	}
+
+	com.shiftwork.domain.ApprovalModels.ApprovalRequest getRunnerApproval(RunnerProtocol.Principal runner, UUID runId, UUID approvalId) {
+		var lease = lease(runner, runId);
+		var approvals = approvalServiceProvider == null ? null : approvalServiceProvider.getIfAvailable();
+		if (approvals == null) {
+			throw ApiException.notFound();
+		}
+		return approvals.findForRun(lease.companyId(), runId, approvalId).orElseThrow(ApiException::notFound);
+	}
+
+	@Transactional
+	public void pauseRunForApproval(UUID companyId, UUID runId, UUID approvalId, boolean inPlace, String summary) {
+		runs.pauseRunForApproval(companyId, runId, approvalId, inPlace);
+		int seq = runs.nextServerStatusSequence(runId);
+		try {
+			String payloadJson = json.writeValueAsString(java.util.Map.of(
+				"status", "AWAITING_APPROVAL",
+				"runtimePhase", com.shiftwork.domain.AcpModels.RuntimePhase.AWAITING_APPROVAL.name(),
+				"approvalId", approvalId.toString(),
+				"summary", redactor.redact(summary == null ? "Awaiting human approval" : summary)));
+			runs.saveEvents(runId, List.of(new TaskRunRepository.Event(seq, "status", payloadJson, Instant.now())));
+			notifyEvent(runId, "status", payloadJson);
+		} catch (RuntimeException ignored) {}
+	}
+
+	private TaskRun.ManualPacket packet(UUID run, TaskInput task, AgentProfile agent, Instant now, String extraContext) {
 		var markdown = new StringBuilder("# ").append(task.issueKey()).append(" · ").append(task.title());
 		append(markdown, "Task", task.description());
+		append(markdown, "Acceptance criteria", task.acceptanceCriteria());
 		append(markdown, "Company goal", task.companyGoal());
 		append(markdown, "Agent role", agent.settings().jobTitle());
 		for (var instruction : runs.instructions(agent.id())) append(markdown, instruction.filename(), instruction.content());
 		var documents = runs.linkedDocuments(agent.companyId(), task.id());
 		appendDocuments(markdown, documents);
+		if (promptEnricherProvider != null) {
+			var enricher = promptEnricherProvider.getIfAvailable();
+			if (enricher != null) {
+				String blackboardSection = enricher.buildTaskContextSection(agent.companyId(), task.id());
+				if (!blackboardSection.isBlank()) {
+					markdown.append("\n\n").append(blackboardSection);
+				}
+			}
+		}
+		append(markdown, "Wakeup / Clarification Context", extraContext);
+		if (task.issueKey() != null && !task.issueKey().isBlank()) {
+			append(markdown, "Git Commit Trailers",
+				"When committing work for this task, include Git trailers:\n"
+					+ "Shiftwork-Task: " + task.issueKey() + "\n"
+					+ "Shiftwork-Run: " + run);
+		}
 		var titles = documents.stream().map(document -> redactor.redact(document.title())).toList();
+		List<String> checklist = parseAcceptanceChecklist(task.acceptanceCriteria(), redactor);
 		return new TaskRun.ManualPacket(run, task.id(), task.issueKey(), redactor.redact(agent.settings().name()),
-			redactor.redact(markdown.toString()), titles, List.of(), now);
+			redactor.redact(markdown.toString()), titles, checklist, now);
+	}
+
+	private static List<String> parseAcceptanceChecklist(String criteria, OutputRedactor redactor) {
+		if (criteria == null || criteria.isBlank()) return List.of();
+		return criteria.lines()
+			.map(String::strip)
+			.filter(line -> !line.isEmpty())
+			.map(line -> {
+				if (line.startsWith("- [ ] ") || line.startsWith("- [x] ") || line.startsWith("- [X] ")) {
+					return line.substring(6).strip();
+				}
+				if (line.startsWith("- ") || line.startsWith("* ")) {
+					return line.substring(2).strip();
+				}
+				return line;
+			})
+			.filter(line -> !line.isEmpty())
+			.map(redactor::redact)
+			.toList();
 	}
 
 	private static void appendDocuments(StringBuilder markdown, List<TaskRunRepository.LinkedDocument> documents) {
@@ -568,6 +1110,14 @@ public class RunService {
 		if (scoped == null) throw ApiException.notFound();
 		companies.requireOwner(user, scoped);
 		return find(scoped, id);
+	}
+
+	public Optional<TaskRun> findRuntimeRun(UUID companyId, UUID runId) {
+		return runs.find(companyId, runId);
+	}
+
+	public void markRunWorkspaceMerged(UUID companyId, UUID runId, String mergeCommitSha) {
+		runs.markRunWorkspaceMerged(companyId, runId, mergeCommitSha);
 	}
 
 	RunStatus streamStatus(UUID company, UUID run) {

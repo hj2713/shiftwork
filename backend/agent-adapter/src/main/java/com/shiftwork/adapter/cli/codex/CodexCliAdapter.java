@@ -4,6 +4,7 @@ import com.shiftwork.adapter.cli.AbstractCliAgentAdapter;
 import com.shiftwork.adapter.cli.CliExecOutcome;
 import com.shiftwork.adapter.cli.CliKind;
 import com.shiftwork.adapter.cli.CliLoginListener;
+import com.shiftwork.common.process.CredentialSandbox;
 import com.shiftwork.common.process.ProcessUtils;
 import com.shiftwork.common.util.NullSafe;
 import com.shiftwork.common.util.TextUtils;
@@ -42,12 +43,14 @@ public final class CodexCliAdapter extends AbstractCliAgentAdapter {
 	}
 
 	@Override
-	protected void applyEnvironment(Map<String, String> env, Path homeDir) {
-		ProcessUtils.prependStandardPath(env);
-		env.put("CODEX_HOME", homeDir.toAbsolutePath().toString());
-		env.put("OPENAI_API_KEY", "");
-		env.put("CODEX_API_KEY", "");
-		env.put("BROWSER", "true");
+	protected Map<String, String> providerEnvironmentOverrides(Path homeDir) {
+		return Map.of("CODEX_HOME", homeDir.toAbsolutePath().toString());
+	}
+
+	@Override
+	protected Map<String, String> stageExecutionSandbox(CredentialSandbox sandbox, Path connectionHomeDir) throws IOException {
+		CredentialSandbox.copyAuthorizedState(connectionHomeDir, sandbox.providerHomeDir());
+		return Map.of("CODEX_HOME", sandbox.providerHomeDir().toAbsolutePath().toString());
 	}
 
 	@Override
@@ -83,7 +86,7 @@ public final class CodexCliAdapter extends AbstractCliAgentAdapter {
 		if (codex == null) return false;
 		ProcessBuilder pb = new ProcessBuilder(codex, "login", "status");
 		pb.redirectErrorStream(true);
-		applyEnvironment(pb.environment(), homeDir);
+		applyLoginEnvironment(pb.environment(), homeDir);
 		try {
 			Process process = pb.start();
 			String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

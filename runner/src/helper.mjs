@@ -39,7 +39,7 @@ function start(env) {
   state = 'ChatGPT is connected. Return to Shiftwork and save a personal Local ChatGPT subscription connection.'
   void work(protocol(config.origin, config.runnerToken),
     { cliVersion: device.cliVersion, detectedProviders: ['OPENAI'], supportedAuthKinds: ['LOCAL_CHATGPT_SUBSCRIPTION'] },
-    stop.signal, { execute: (run, signal) => executeRun(run, signal, { env }) }).catch(() => {
+    stop.signal, { execute: (run, signal, opts) => executeRun(run, signal, { env, ...opts }) }).catch(() => {
       config = null
       state = 'Runner credentials expired or were revoked. Pair this device again.'
     }).finally(() => { online = false })

@@ -51,6 +51,10 @@ public class DocumentService {
 		return documents.list(company);
 	}
 
+	public List<Summary> runtimeList(UUID company) {
+		return documents.list(company);
+	}
+
 	public Document get(AuthenticatedUser user, UUID company, UUID id) {
 		companies.requireOwner(user, company);
 		return documents.find(company, id).orElseThrow(ApiException::notFound);
@@ -69,6 +73,17 @@ public class DocumentService {
 		String normalized = normalizeContent(cleanTitle, content);
 		Document saved = documents.create(company, actor, authorAgentId, sourceRunId, cleanTitle, normalized);
 		audit.record(company, authorAgentId, sourceRunId, actor, AuditAction.DOCUMENT_CREATED, "DOC", saved.id(), "Created document");
+		return saved;
+	}
+
+	@Transactional
+	public Document createForAgentRun(UUID company, UUID actorUserId, UUID authorAgentId, UUID sourceRunId,
+		String title, String content) {
+		String cleanTitle = TextUtils.stripToEmpty(title);
+		String normalized = normalizeContent(cleanTitle, content);
+		Document saved = documents.create(company, actorUserId, authorAgentId, sourceRunId, cleanTitle, normalized);
+		audit.record(company, authorAgentId, sourceRunId, actorUserId, AuditAction.DOCUMENT_CREATED, "DOC",
+			saved.id(), "Published artifact from agent run");
 		return saved;
 	}
 

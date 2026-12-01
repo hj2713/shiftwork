@@ -56,6 +56,11 @@ class PostgresCompanyRepository implements CompanyRepository {
 		db.insertInto(MEMBERSHIPS, COMPANY_ID, USER_ID, ROLE)
 			.values(company.id(), ownerUserId, OWNER)
 			.execute();
+		db.execute("""
+			insert into shiftwork_company.company_workspaces (company_id, storage_key)
+			values (?, ?)
+			on conflict (company_id) do nothing
+			""", company.id(), "workspaces/" + company.id() + "/repo");
 		return company;
 	}
 
@@ -145,6 +150,29 @@ class PostgresCompanyRepository implements CompanyRepository {
 			""", paused, paused, reason, paused, ownerUserId, companyId);
 		Instant pausedAt = updated.get(0, Instant.class);
 		return Optional.of(new EmergencyPauseState(companyId, pausedAt != null, updated.get(1, String.class), pausedAt, 0));
+	}
+
+	@Override
+	public List<CompanyMember> listMembers(UUID companyId) {
+		return db.fetch("""
+			select u.id, coalesce(nullif(btrim(u.display_name), ''), u.email) as display_name, u.email, m.role
+			  from shiftwork_company.company_memberships m
+			  join shiftwork_auth.users u on u.id = m.user_id
+			 where m.company_id = ?
+			 order by case when m.role = 'OWNER' then 0 else 1 end, display_name, u.id
+			""", companyId).map(r -> new CompanyMember(
+			r.get(0, UUID.class), r.get(1, String.class), r.get(2, String.class), r.get(3, String.class)));
+	}
+
+	@Override
+	public boolean isMember(UUID companyId, UUID userId) {
+		if (companyId == null || userId == null) return false;
+		return Boolean.TRUE.equals(db.fetchOptional("""
+			select exists(
+			  select 1 from shiftwork_company.company_memberships
+			   where company_id = ? and user_id = ?
+			)
+			""", companyId, userId).map(r -> r.get(0, Boolean.class)).orElse(false));
 	}
 
 	private SelectConditionStep<Record6<UUID, String, String, OffsetDateTime, OffsetDateTime, String>> selectOwnedBy(UUID userId) {

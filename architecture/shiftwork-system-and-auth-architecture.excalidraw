@@ -1,7 +1,7 @@
 {
   "type": "excalidraw",
   "version": 2,
-  "source": "https://excalidraw.com",
+  "source": "https://marketplace.visualstudio.com/items?itemName=pomdtr.excalidraw-editor",
   "elements": [
     {
       "id": "title",
@@ -22,23 +22,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1001,
-      "version": 1,
-      "versionNonce": 1002,
+      "version": 2,
+      "versionNonce": 870120683,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Shiftwork \u2014 End-to-End Architecture (Auth, Control Plane, Tool Isolation & Hybrid Execution)",
+      "text": "Shiftwork — End-to-End Architecture (Auth, Control Plane, Tool Isolation & Hybrid Execution)",
       "fontSize": 24,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 21,
       "containerId": null,
-      "originalText": "Shiftwork \u2014 End-to-End Architecture (Auth, Control Plane, Tool Isolation & Hybrid Execution)",
+      "originalText": "Shiftwork — End-to-End Architecture (Auth, Control Plane, Tool Isolation & Hybrid Execution)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "a0"
     },
     {
       "id": "subtitle",
@@ -59,11 +60,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1003,
-      "version": 1,
-      "versionNonce": 1004,
+      "version": 2,
+      "versionNonce": 1110301509,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "Interview Overview: Stateless JWT AuthN + Strong DB AuthZ + Zero-DB Capability Tokens + Lease-Fenced Execution Harness",
@@ -75,7 +76,8 @@
       "containerId": null,
       "originalText": "Interview Overview: Stateless JWT AuthN + Strong DB AuthZ + Zero-DB Capability Tokens + Lease-Fenced Execution Harness",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "a1"
     },
     {
       "id": "z1",
@@ -98,13 +100,14 @@
         "type": 3
       },
       "seed": 1005,
-      "version": 1,
-      "versionNonce": 1006,
+      "version": 2,
+      "versionNonce": 614737803,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "a2"
     },
     {
       "id": "z1_t",
@@ -125,11 +128,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1007,
-      "version": 1,
-      "versionNonce": 1008,
+      "version": 2,
+      "versionNonce": 79440549,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "1. Browser UI & Identity (AuthN)",
@@ -141,7 +144,8 @@
       "containerId": null,
       "originalText": "1. Browser UI & Identity (AuthN)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "a3"
     },
     {
       "id": "b_ui",
@@ -164,13 +168,14 @@
         "type": 3
       },
       "seed": 1009,
-      "version": 1,
-      "versionNonce": 1010,
+      "version": 2,
+      "versionNonce": 1416429099,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "a4"
     },
     {
       "id": "b_ui_t",
@@ -191,23 +196,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1011,
-      "version": 1,
-      "versionNonce": 1012,
+      "version": 2,
+      "versionNonce": 864652805,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "React UI (@assistant-ui + SSE)\n\u2022 Google Sign-In via Supabase Auth\n\u2022 Sends Bearer JWT + Last-Event-ID",
+      "text": "React UI (@assistant-ui + SSE)\n• Google Sign-In via Supabase Auth\n• Sends Bearer JWT + Last-Event-ID",
       "fontSize": 13,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 11,
       "containerId": null,
-      "originalText": "React UI (@assistant-ui + SSE)\n\u2022 Google Sign-In via Supabase Auth\n\u2022 Sends Bearer JWT + Last-Event-ID",
+      "originalText": "React UI (@assistant-ui + SSE)\n• Google Sign-In via Supabase Auth\n• Sends Bearer JWT + Last-Event-ID",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "a5"
     },
     {
       "id": "b_supa",
@@ -230,13 +236,14 @@
         "type": 3
       },
       "seed": 1013,
-      "version": 1,
-      "versionNonce": 1014,
+      "version": 2,
+      "versionNonce": 1310851275,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "a6"
     },
     {
       "id": "b_supa_t",
@@ -257,23 +264,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1015,
-      "version": 1,
-      "versionNonce": 1016,
+      "version": 46,
+      "versionNonce": 616268517,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020974863,
       "link": null,
       "locked": false,
-      "text": "Supabase Auth (External IdP)\n\u2022 Issues ES256/RS256 JWT\n\u2022 Public JWKS verified in-memory\n  (0 DB hits to prove WHO you are)",
+      "text": "Supabase Auth (External IdP)\n• Issues ES256/RS256 JWT\n• Public JWKS verified in-memory\n  (0 DB hits to prove WHO you are)",
       "fontSize": 13,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 11,
       "containerId": null,
-      "originalText": "Supabase Auth (External IdP)\n\u2022 Issues ES256/RS256 JWT\n\u2022 Public JWKS verified in-memory\n  (0 DB hits to prove WHO you are)",
+      "originalText": "Supabase Auth (External IdP)\n• Issues ES256/RS256 JWT\n• Public JWKS verified in-memory\n  (0 DB hits to prove WHO you are)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "a7"
     },
     {
       "id": "z2",
@@ -296,13 +304,14 @@
         "type": 3
       },
       "seed": 1017,
-      "version": 1,
-      "versionNonce": 1018,
+      "version": 2,
+      "versionNonce": 1532866411,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "a8"
     },
     {
       "id": "z2_t",
@@ -323,11 +332,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1019,
-      "version": 1,
-      "versionNonce": 1020,
+      "version": 2,
+      "versionNonce": 1445433541,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "2. Spring Boot API Gateway & Access Control (AuthZ)",
@@ -339,7 +348,8 @@
       "containerId": null,
       "originalText": "2. Spring Boot API Gateway & Access Control (AuthZ)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "a9"
     },
     {
       "id": "b_filter",
@@ -362,13 +372,14 @@
         "type": 3
       },
       "seed": 1021,
-      "version": 1,
-      "versionNonce": 1022,
+      "version": 2,
+      "versionNonce": 778734091,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aA"
     },
     {
       "id": "b_filter_t",
@@ -389,23 +400,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1023,
-      "version": 1,
-      "versionNonce": 1024,
+      "version": 2,
+      "versionNonce": 719532069,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Layer 1 \u2014 Coarse Route Filter (0 DB hits)\n\u2022 Checks JWT signature, expiry, role='authenticated'\n\u2022 Routes /api/** -> Human Role | /api/runner/** -> Runner Token",
+      "text": "Layer 1 — Coarse Route Filter (0 DB hits)\n• Checks JWT signature, expiry, role='authenticated'\n• Routes /api/** -> Human Role | /api/runner/** -> Runner Token",
       "fontSize": 13,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 11,
       "containerId": null,
-      "originalText": "Layer 1 \u2014 Coarse Route Filter (0 DB hits)\n\u2022 Checks JWT signature, expiry, role='authenticated'\n\u2022 Routes /api/** -> Human Role | /api/runner/** -> Runner Token",
+      "originalText": "Layer 1 — Coarse Route Filter (0 DB hits)\n• Checks JWT signature, expiry, role='authenticated'\n• Routes /api/** -> Human Role | /api/runner/** -> Runner Token",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aB"
     },
     {
       "id": "b_authz",
@@ -428,13 +440,14 @@
         "type": 3
       },
       "seed": 1025,
-      "version": 1,
-      "versionNonce": 1026,
+      "version": 2,
+      "versionNonce": 1279463595,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aC"
     },
     {
       "id": "b_authz_t",
@@ -455,23 +468,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1027,
-      "version": 1,
-      "versionNonce": 1028,
+      "version": 2,
+      "versionNonce": 1504961413,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Layer 2 \u2014 Service Access Check (Postgres on every UI call)\n\u2022 Resolves (issuer, subject) -> internal user_id\n\u2022 Checks company_memberships (Owner today; Invites/RBAC later)\n\u2022 Returns 404 (not 403) to prevent tenant ID probing",
+      "text": "Layer 2 — Service Access Check (Postgres on every UI call)\n• Resolves (issuer, subject) -> internal user_id\n• Checks company_memberships (Owner today; Invites/RBAC later)\n• Returns 404 (not 403) to prevent tenant ID probing",
       "fontSize": 13,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 11,
       "containerId": null,
-      "originalText": "Layer 2 \u2014 Service Access Check (Postgres on every UI call)\n\u2022 Resolves (issuer, subject) -> internal user_id\n\u2022 Checks company_memberships (Owner today; Invites/RBAC later)\n\u2022 Returns 404 (not 403) to prevent tenant ID probing",
+      "originalText": "Layer 2 — Service Access Check (Postgres on every UI call)\n• Resolves (issuer, subject) -> internal user_id\n• Checks company_memberships (Owner today; Invites/RBAC later)\n• Returns 404 (not 403) to prevent tenant ID probing",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aD"
     },
     {
       "id": "z3",
@@ -494,13 +508,14 @@
         "type": 3
       },
       "seed": 1029,
-      "version": 1,
-      "versionNonce": 1030,
+      "version": 2,
+      "versionNonce": 915522379,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aE"
     },
     {
       "id": "z3_t",
@@ -521,11 +536,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1031,
-      "version": 1,
-      "versionNonce": 1032,
+      "version": 2,
+      "versionNonce": 114764517,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "3. PostgreSQL (Source of Truth)",
@@ -537,7 +552,8 @@
       "containerId": null,
       "originalText": "3. PostgreSQL (Source of Truth)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aF"
     },
     {
       "id": "b_db1",
@@ -560,13 +576,14 @@
         "type": 3
       },
       "seed": 1033,
-      "version": 1,
-      "versionNonce": 1034,
+      "version": 2,
+      "versionNonce": 1437671915,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aG"
     },
     {
       "id": "b_db1_t",
@@ -587,23 +604,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1035,
-      "version": 1,
-      "versionNonce": 1036,
+      "version": 2,
+      "versionNonce": 1926923845,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "What lives in DB (strictly company-scoped):\n\u2022 users, company_memberships (RBAC seam)\n\u2022 agents, instructions, working_memory\n\u2022 chat_threads, chat_messages (seq, hop_depth<=3)\n\u2022 task_runs (immutable prompt, lease, claim_id)\n\u2022 AES-256-GCM encrypted API keys & Gmail OAuth\n\u2022 agent_tool_grants (capability_mask, version)\n\u2022 local_runners (SHA-256 hashed tokens only)",
+      "text": "What lives in DB (strictly company-scoped):\n• users, company_memberships (RBAC seam)\n• agents, instructions, working_memory\n• chat_threads, chat_messages (seq, hop_depth<=3)\n• task_runs (immutable prompt, lease, claim_id)\n• AES-256-GCM encrypted API keys & Gmail OAuth\n• agent_tool_grants (capability_mask, version)\n• local_runners (SHA-256 hashed tokens only)",
       "fontSize": 13,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 11,
       "containerId": null,
-      "originalText": "What lives in DB (strictly company-scoped):\n\u2022 users, company_memberships (RBAC seam)\n\u2022 agents, instructions, working_memory\n\u2022 chat_threads, chat_messages (seq, hop_depth<=3)\n\u2022 task_runs (immutable prompt, lease, claim_id)\n\u2022 AES-256-GCM encrypted API keys & Gmail OAuth\n\u2022 agent_tool_grants (capability_mask, version)\n\u2022 local_runners (SHA-256 hashed tokens only)",
+      "originalText": "What lives in DB (strictly company-scoped):\n• users, company_memberships (RBAC seam)\n• agents, instructions, working_memory\n• chat_threads, chat_messages (seq, hop_depth<=3)\n• task_runs (immutable prompt, lease, claim_id)\n• AES-256-GCM encrypted API keys & Gmail OAuth\n• agent_tool_grants (capability_mask, version)\n• local_runners (SHA-256 hashed tokens only)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aH"
     },
     {
       "id": "a_ui_filter",
@@ -611,7 +629,7 @@
       "x": 380,
       "y": 190,
       "width": 80,
-      "height": 1,
+      "height": 0,
       "angle": 0,
       "strokeColor": "#2563eb",
       "backgroundColor": "transparent",
@@ -626,11 +644,11 @@
         "type": 2
       },
       "seed": 1037,
-      "version": 1,
-      "versionNonce": 1038,
+      "version": 2,
+      "versionNonce": 581676171,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
@@ -647,7 +665,8 @@
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "aI"
     },
     {
       "id": "a_ui_filter_lbl",
@@ -668,11 +687,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1039,
-      "version": 1,
-      "versionNonce": 1040,
+      "version": 2,
+      "versionNonce": 1889236389,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "Bearer JWT",
@@ -684,7 +703,8 @@
       "containerId": null,
       "originalText": "Bearer JWT",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aJ"
     },
     {
       "id": "a_authz_db",
@@ -692,7 +712,7 @@
       "x": 900,
       "y": 285,
       "width": 80,
-      "height": 1,
+      "height": 0,
       "angle": 0,
       "strokeColor": "#059669",
       "backgroundColor": "transparent",
@@ -707,11 +727,11 @@
         "type": 2
       },
       "seed": 1041,
-      "version": 1,
-      "versionNonce": 1042,
+      "version": 2,
+      "versionNonce": 289137451,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
@@ -728,7 +748,8 @@
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "aK"
     },
     {
       "id": "a_authz_db_lbl",
@@ -749,11 +770,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1043,
-      "version": 1,
-      "versionNonce": 1044,
+      "version": 2,
+      "versionNonce": 457668869,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "jOOQ SQL",
@@ -765,7 +786,8 @@
       "containerId": null,
       "originalText": "jOOQ SQL",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aL"
     },
     {
       "id": "z4",
@@ -788,13 +810,14 @@
         "type": 3
       },
       "seed": 1045,
-      "version": 1,
-      "versionNonce": 1046,
+      "version": 2,
+      "versionNonce": 969688523,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aM"
     },
     {
       "id": "z4_t",
@@ -815,11 +838,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1047,
-      "version": 1,
-      "versionNonce": 1048,
+      "version": 2,
+      "versionNonce": 1281101925,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "4. Orchestration, Context Assembly & Security Guardrails",
@@ -831,7 +854,8 @@
       "containerId": null,
       "originalText": "4. Orchestration, Context Assembly & Security Guardrails",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aN"
     },
     {
       "id": "b_ctx",
@@ -854,13 +878,14 @@
         "type": 3
       },
       "seed": 1049,
-      "version": 1,
-      "versionNonce": 1050,
+      "version": 2,
+      "versionNonce": 1131893867,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aO"
     },
     {
       "id": "b_ctx_t",
@@ -881,23 +906,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1051,
-      "version": 1,
-      "versionNonce": 1052,
+      "version": 2,
+      "versionNonce": 1369881541,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Context Rehydration (Postgres -> Prompt)\n\u2022 Instructions + Working Memory\n\u2022 Last 20 chat messages + Reply quotes\n\u2022 Room roster + 3-hop handoff protocol\n\u2022 Saved as immutable prompt snapshot",
+      "text": "Context Rehydration (Postgres -> Prompt)\n• Instructions + Working Memory\n• Last 20 chat messages + Reply quotes\n• Room roster + 3-hop handoff protocol\n• Saved as immutable prompt snapshot",
       "fontSize": 12,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 10,
       "containerId": null,
-      "originalText": "Context Rehydration (Postgres -> Prompt)\n\u2022 Instructions + Working Memory\n\u2022 Last 20 chat messages + Reply quotes\n\u2022 Room roster + 3-hop handoff protocol\n\u2022 Saved as immutable prompt snapshot",
+      "originalText": "Context Rehydration (Postgres -> Prompt)\n• Instructions + Working Memory\n• Last 20 chat messages + Reply quotes\n• Room roster + 3-hop handoff protocol\n• Saved as immutable prompt snapshot",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aP"
     },
     {
       "id": "b_cap",
@@ -920,13 +946,14 @@
         "type": 3
       },
       "seed": 1053,
-      "version": 1,
-      "versionNonce": 1054,
+      "version": 2,
+      "versionNonce": 235376395,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aQ"
     },
     {
       "id": "b_cap_t",
@@ -947,23 +974,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1055,
-      "version": 1,
-      "versionNonce": 1056,
+      "version": 2,
+      "versionNonce": 1665465125,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Zero-DB Tool AuthZ (Gmail)\n\u2022 Mints 900s HMAC-SHA256 Token\n\u2022 Bitwise AND: (mask & req) == req\n  (1=metadata, 3=metadata+body)\n\u2022 Versioned in-memory cache + revoke",
+      "text": "Zero-DB Tool AuthZ (Gmail)\n• Mints 900s HMAC-SHA256 Token\n• Bitwise AND: (mask & req) == req\n  (1=metadata, 3=metadata+body)\n• Versioned in-memory cache + revoke",
       "fontSize": 12,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 10,
       "containerId": null,
-      "originalText": "Zero-DB Tool AuthZ (Gmail)\n\u2022 Mints 900s HMAC-SHA256 Token\n\u2022 Bitwise AND: (mask & req) == req\n  (1=metadata, 3=metadata+body)\n\u2022 Versioned in-memory cache + revoke",
+      "originalText": "Zero-DB Tool AuthZ (Gmail)\n• Mints 900s HMAC-SHA256 Token\n• Bitwise AND: (mask & req) == req\n  (1=metadata, 3=metadata+body)\n• Versioned in-memory cache + revoke",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aR"
     },
     {
       "id": "b_red",
@@ -986,13 +1014,14 @@
         "type": 3
       },
       "seed": 1057,
-      "version": 1,
-      "versionNonce": 1058,
+      "version": 2,
+      "versionNonce": 469202347,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aS"
     },
     {
       "id": "b_red_t",
@@ -1013,23 +1042,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1059,
-      "version": 1,
-      "versionNonce": 1060,
+      "version": 2,
+      "versionNonce": 1503940229,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Defense-in-Depth Guardrails (Never Trust the LLM)\n\u2022 Streaming Secret Scrubber: State-machine buffers partial prefixes (sk-, swr_, AIza, Bearer)\n  across SSE chunks so split secrets never leak to UI, DB, or NDJSON logs.\n\u2022 Loop & Spend Caps: Max 3 handoff hops (App + DB CHECK), Kill Switch, Monthly Budget Breaker.",
+      "text": "Defense-in-Depth Guardrails (Never Trust the LLM)\n• Streaming Secret Scrubber: State-machine buffers partial prefixes (sk-, swr_, AIza, Bearer)\n  across SSE chunks so split secrets never leak to UI, DB, or NDJSON logs.\n• Loop & Spend Caps: Max 3 handoff hops (App + DB CHECK), Kill Switch, Monthly Budget Breaker.",
       "fontSize": 12,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 10,
       "containerId": null,
-      "originalText": "Defense-in-Depth Guardrails (Never Trust the LLM)\n\u2022 Streaming Secret Scrubber: State-machine buffers partial prefixes (sk-, swr_, AIza, Bearer)\n  across SSE chunks so split secrets never leak to UI, DB, or NDJSON logs.\n\u2022 Loop & Spend Caps: Max 3 handoff hops (App + DB CHECK), Kill Switch, Monthly Budget Breaker.",
+      "originalText": "Defense-in-Depth Guardrails (Never Trust the LLM)\n• Streaming Secret Scrubber: State-machine buffers partial prefixes (sk-, swr_, AIza, Bearer)\n  across SSE chunks so split secrets never leak to UI, DB, or NDJSON logs.\n• Loop & Spend Caps: Max 3 handoff hops (App + DB CHECK), Kill Switch, Monthly Budget Breaker.",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aT"
     },
     {
       "id": "z5",
@@ -1052,13 +1082,14 @@
         "type": 3
       },
       "seed": 1061,
-      "version": 1,
-      "versionNonce": 1062,
+      "version": 2,
+      "versionNonce": 1014073419,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aU"
     },
     {
       "id": "z5_t",
@@ -1079,11 +1110,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1063,
-      "version": 1,
-      "versionNonce": 1064,
+      "version": 2,
+      "versionNonce": 595736037,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "5. Durable Queue & Hybrid Execution Harness",
@@ -1095,7 +1126,8 @@
       "containerId": null,
       "originalText": "5. Durable Queue & Hybrid Execution Harness",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aV"
     },
     {
       "id": "b_disp",
@@ -1118,13 +1150,14 @@
         "type": 3
       },
       "seed": 1065,
-      "version": 1,
-      "versionNonce": 1066,
+      "version": 2,
+      "versionNonce": 1968195307,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aW"
     },
     {
       "id": "b_disp_t",
@@ -1145,23 +1178,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1067,
-      "version": 1,
-      "versionNonce": 1068,
+      "version": 2,
+      "versionNonce": 2079076677,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Dispatcher (4s DB Sweep)\n\u2022 Wakes scheduled & recovered runs\n\u2022 Claims atomically: SKIP LOCKED\n\u2022 60s lease + server_claim_id fence\n  (Stale crashed workers rejected)",
+      "text": "Dispatcher (4s DB Sweep)\n• Wakes scheduled & recovered runs\n• Claims atomically: SKIP LOCKED\n• 60s lease + server_claim_id fence\n  (Stale crashed workers rejected)",
       "fontSize": 12,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 10,
       "containerId": null,
-      "originalText": "Dispatcher (4s DB Sweep)\n\u2022 Wakes scheduled & recovered runs\n\u2022 Claims atomically: SKIP LOCKED\n\u2022 60s lease + server_claim_id fence\n  (Stale crashed workers rejected)",
+      "originalText": "Dispatcher (4s DB Sweep)\n• Wakes scheduled & recovered runs\n• Claims atomically: SKIP LOCKED\n• 60s lease + server_claim_id fence\n  (Stale crashed workers rejected)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aX"
     },
     {
       "id": "b_srv",
@@ -1184,13 +1218,14 @@
         "type": 3
       },
       "seed": 1069,
-      "version": 1,
-      "versionNonce": 1070,
+      "version": 2,
+      "versionNonce": 756953483,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aY"
     },
     {
       "id": "b_srv_t",
@@ -1211,23 +1246,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1071,
-      "version": 1,
-      "versionNonce": 1072,
+      "version": 2,
+      "versionNonce": 1614790821,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Server Execution (Virtual Threads)\n\u2022 Cloud SIWC OAuth / Server API Keys\n\u2022 Local-Dev CLI Store (isolated HOME)\n  Codex / Claude / Antigravity CLIs\n  (--ephemeral, --sandbox, --tools '')",
+      "text": "Server Execution (Virtual Threads)\n• Cloud SIWC OAuth / Server API Keys\n• Local-Dev CLI Store (isolated HOME)\n  Codex / Claude / Antigravity CLIs\n  (--ephemeral, --sandbox, --tools '')",
       "fontSize": 12,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 10,
       "containerId": null,
-      "originalText": "Server Execution (Virtual Threads)\n\u2022 Cloud SIWC OAuth / Server API Keys\n\u2022 Local-Dev CLI Store (isolated HOME)\n  Codex / Claude / Antigravity CLIs\n  (--ephemeral, --sandbox, --tools '')",
+      "originalText": "Server Execution (Virtual Threads)\n• Cloud SIWC OAuth / Server API Keys\n• Local-Dev CLI Store (isolated HOME)\n  Codex / Claude / Antigravity CLIs\n  (--ephemeral, --sandbox, --tools '')",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aZ"
     },
     {
       "id": "b_run",
@@ -1250,13 +1286,14 @@
         "type": 3
       },
       "seed": 1073,
-      "version": 1,
-      "versionNonce": 1074,
+      "version": 2,
+      "versionNonce": 353749035,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "aa"
     },
     {
       "id": "b_run_t",
@@ -1277,23 +1314,24 @@
       "frameId": null,
       "roundness": null,
       "seed": 1075,
-      "version": 1,
-      "versionNonce": 1076,
+      "version": 2,
+      "versionNonce": 1177183237,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
-      "text": "Paired Local Device Runner (Node.js Daemon on User's Laptop)\n\u2022 Polls /api/runner/runs/claim with swr_* token (10s heartbeat)\n\u2022 Uses user's local Codex CLI login or local env API keys (secrets NEVER leave device)\n\u2022 Streams preview + authoritative result back with retry; 45s+ lease grace window",
+      "text": "Paired Local Device Runner (Node.js Daemon on User's Laptop)\n• Polls /api/runner/runs/claim with swr_* token (10s heartbeat)\n• Uses user's local Codex CLI login or local env API keys (secrets NEVER leave device)\n• Streams preview + authoritative result back with retry; 45s+ lease grace window",
       "fontSize": 12,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 10,
       "containerId": null,
-      "originalText": "Paired Local Device Runner (Node.js Daemon on User's Laptop)\n\u2022 Polls /api/runner/runs/claim with swr_* token (10s heartbeat)\n\u2022 Uses user's local Codex CLI login or local env API keys (secrets NEVER leave device)\n\u2022 Streams preview + authoritative result back with retry; 45s+ lease grace window",
+      "originalText": "Paired Local Device Runner (Node.js Daemon on User's Laptop)\n• Polls /api/runner/runs/claim with swr_* token (10s heartbeat)\n• Uses user's local Codex CLI login or local env API keys (secrets NEVER leave device)\n• Streams preview + authoritative result back with retry; 45s+ lease grace window",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "ab"
     },
     {
       "id": "z6",
@@ -1316,13 +1354,14 @@
         "type": 3
       },
       "seed": 1077,
-      "version": 1,
-      "versionNonce": 1078,
+      "version": 2,
+      "versionNonce": 1394707147,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "ac"
     },
     {
       "id": "z6_t",
@@ -1343,11 +1382,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1079,
-      "version": 1,
-      "versionNonce": 1080,
+      "version": 2,
+      "versionNonce": 296328037,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "6. Real-Time Streaming, Heavy Log Offloading & Agent-to-Agent Handoff",
@@ -1359,7 +1398,8 @@
       "containerId": null,
       "originalText": "6. Real-Time Streaming, Heavy Log Offloading & Agent-to-Agent Handoff",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "ad"
     },
     {
       "id": "b_out",
@@ -1382,13 +1422,14 @@
         "type": 3
       },
       "seed": 1081,
-      "version": 1,
-      "versionNonce": 1082,
+      "version": 2,
+      "versionNonce": 1809578347,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
-      "locked": false
+      "locked": false,
+      "index": "ae"
     },
     {
       "id": "b_out_t",
@@ -1409,11 +1450,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1083,
-      "version": 1,
-      "versionNonce": 1084,
+      "version": 2,
+      "versionNonce": 1259005637,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "SSE Stream (token chunks + tool traces + Last-Event-ID replay)  |  Blob Storage (.ndjson logs -> URI in DB)  |  Handoff Parser (```shiftwork-handoff``` -> child run, hop+1, max 3)",
@@ -1425,12 +1466,13 @@
       "containerId": null,
       "originalText": "SSE Stream (token chunks + tool traces + Last-Event-ID replay)  |  Blob Storage (.ndjson logs -> URI in DB)  |  Handoff Parser (```shiftwork-handoff``` -> child run, hop+1, max 3)",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "af"
     },
     {
       "id": "a_authz_ctx",
       "type": "arrow",
-      "x": 355,
+      "x": 660,
       "y": 333,
       "width": 305,
       "height": 111,
@@ -1448,28 +1490,28 @@
         "type": 2
       },
       "seed": 1085,
-      "version": 1,
-      "versionNonce": 1086,
+      "version": 2,
+      "versionNonce": 1821348875,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
         [
-          305,
+          0,
           0
         ],
         [
-          305,
-          57
-        ],
-        [
           0,
           57
         ],
         [
-          0,
+          -305,
+          57
+        ],
+        [
+          -305,
           111
         ]
       ],
@@ -1477,7 +1519,8 @@
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "ag"
     },
     {
       "id": "a_authz_ctx_lbl",
@@ -1498,11 +1541,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1087,
-      "version": 1,
-      "versionNonce": 1088,
+      "version": 2,
+      "versionNonce": 350996005,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "Enqueues Run",
@@ -1514,12 +1557,13 @@
       "containerId": null,
       "originalText": "Enqueues Run",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "ah"
     },
     {
       "id": "a_db_disp",
       "type": "arrow",
-      "x": 865,
+      "x": 1140,
       "y": 333,
       "width": 275,
       "height": 111,
@@ -1537,28 +1581,28 @@
         "type": 2
       },
       "seed": 1089,
-      "version": 1,
-      "versionNonce": 1090,
+      "version": 2,
+      "versionNonce": 1429658283,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
         [
-          275,
+          0,
           0
         ],
         [
-          275,
-          57
-        ],
-        [
           0,
           57
         ],
         [
-          0,
+          -275,
+          57
+        ],
+        [
+          -275,
           111
         ]
       ],
@@ -1566,7 +1610,8 @@
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "ai"
     },
     {
       "id": "a_db_disp_lbl",
@@ -1587,11 +1632,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1091,
-      "version": 1,
-      "versionNonce": 1092,
+      "version": 2,
+      "versionNonce": 1647950213,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "Claim Queued",
@@ -1603,7 +1648,8 @@
       "containerId": null,
       "originalText": "Claim Queued",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aj"
     },
     {
       "id": "a_disp_srv",
@@ -1611,7 +1657,7 @@
       "x": 1000,
       "y": 496,
       "width": 20,
-      "height": 1,
+      "height": 0,
       "angle": 0,
       "strokeColor": "#0369a1",
       "backgroundColor": "transparent",
@@ -1626,11 +1672,11 @@
         "type": 2
       },
       "seed": 1093,
-      "version": 1,
-      "versionNonce": 1094,
+      "version": 2,
+      "versionNonce": 1115442507,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
@@ -1647,14 +1693,15 @@
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "ak"
     },
     {
       "id": "a_exec_out",
       "type": "arrow",
       "x": 1020,
       "y": 664,
-      "width": 1,
+      "width": 0,
       "height": 56,
       "angle": 0,
       "strokeColor": "#0369a1",
@@ -1670,11 +1717,11 @@
         "type": 2
       },
       "seed": 1095,
-      "version": 1,
-      "versionNonce": 1096,
+      "version": 2,
+      "versionNonce": 1815232741,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
@@ -1691,7 +1738,8 @@
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "al"
     },
     {
       "id": "a_exec_out_lbl",
@@ -1712,11 +1760,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1097,
-      "version": 1,
-      "versionNonce": 1098,
+      "version": 2,
+      "versionNonce": 1471835115,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "Stream + Complete",
@@ -1728,14 +1776,15 @@
       "containerId": null,
       "originalText": "Stream + Complete",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "am"
     },
     {
       "id": "a_red_out",
       "type": "arrow",
       "x": 355,
       "y": 664,
-      "width": 1,
+      "width": 0,
       "height": 56,
       "angle": 0,
       "strokeColor": "#dc2626",
@@ -1751,11 +1800,11 @@
         "type": 2
       },
       "seed": 1099,
-      "version": 1,
-      "versionNonce": 1100,
+      "version": 2,
+      "versionNonce": 1751309381,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
@@ -1772,7 +1821,8 @@
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "an"
     },
     {
       "id": "a_red_out_lbl",
@@ -1793,11 +1843,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1101,
-      "version": 1,
-      "versionNonce": 1102,
+      "version": 2,
+      "versionNonce": 1761326731,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "Redacted Output",
@@ -1809,13 +1859,14 @@
       "containerId": null,
       "originalText": "Redacted Output",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "ao"
     },
     {
       "id": "a_out_ui",
       "type": "arrow",
-      "x": 20,
-      "y": 190,
+      "x": 60,
+      "y": 795,
       "width": 40,
       "height": 605,
       "angle": 0,
@@ -1832,36 +1883,37 @@
         "type": 2
       },
       "seed": 1103,
-      "version": 1,
-      "versionNonce": 1104,
+      "version": 2,
+      "versionNonce": 2125007781,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "points": [
         [
-          40,
-          605
-        ],
-        [
-          0,
-          605
-        ],
-        [
           0,
           0
         ],
         [
-          40,
+          -40,
           0
+        ],
+        [
+          -40,
+          -605
+        ],
+        [
+          0,
+          -605
         ]
       ],
       "lastCommittedPoint": null,
       "startBinding": null,
       "endBinding": null,
       "startArrowhead": null,
-      "endArrowhead": "arrow"
+      "endArrowhead": "arrow",
+      "index": "ap"
     },
     {
       "id": "a_out_ui_lbl",
@@ -1882,11 +1934,11 @@
       "frameId": null,
       "roundness": null,
       "seed": 1105,
-      "version": 1,
-      "versionNonce": 1106,
+      "version": 2,
+      "versionNonce": 1694149931,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1764480000000,
+      "updated": 1796020969461,
       "link": null,
       "locked": false,
       "text": "SSE Replay & Live Tokens",
@@ -1898,11 +1950,14 @@
       "containerId": null,
       "originalText": "SSE Replay & Live Tokens",
       "autoResize": true,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "index": "aq"
     }
   ],
   "appState": {
-    "gridSize": null,
+    "gridSize": 20,
+    "gridStep": 5,
+    "gridModeEnabled": false,
     "viewBackgroundColor": "#ffffff"
   },
   "files": {}

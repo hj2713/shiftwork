@@ -5,6 +5,7 @@ import com.shiftwork.database.repository.TaskRepository;
 import com.shiftwork.domain.ChatModels.AgentTraceSpan;
 import com.shiftwork.domain.ChatModels.CancelChatRunsResponse;
 import com.shiftwork.domain.ChatModels.ChatMessage;
+import com.shiftwork.domain.ChatModels.ChatMessageRepliesResponse;
 import com.shiftwork.domain.ChatModels.ChatThreadSummary;
 import com.shiftwork.domain.ChatThreadKind;
 import com.shiftwork.domain.TaskPriority;
@@ -113,9 +114,23 @@ class ChatController {
 		@PathVariable UUID companyId,
 		@PathVariable UUID threadId,
 		@RequestParam(required = false) Long afterSeq,
+		@RequestParam(required = false) Long beforeSeq,
+		@RequestParam(required = false) UUID aroundMessageId,
 		@RequestParam(required = false) Integer limit
 	) {
-		return chat.listMessages(user, companyId, threadId, afterSeq, limit);
+		return chat.listMessages(user, companyId, threadId, afterSeq, beforeSeq, aroundMessageId, limit);
+	}
+
+	@GetMapping("/chat/threads/{threadId}/messages/{messageId}/replies")
+	ChatMessageRepliesResponse listMessageReplies(
+		@AuthenticationPrincipal AuthenticatedUser user,
+		@PathVariable UUID companyId,
+		@PathVariable UUID threadId,
+		@PathVariable UUID messageId,
+		@RequestParam(required = false) Long afterSeq,
+		@RequestParam(required = false) Integer limit
+	) {
+		return chat.listDirectReplies(user, companyId, threadId, messageId, afterSeq, limit);
 	}
 
 	@PostMapping("/chat/threads/{threadId}/messages")
@@ -145,7 +160,7 @@ class ChatController {
 			.contentType(MediaType.TEXT_EVENT_STREAM)
 			.header("Cache-Control", "no-store")
 			.header("X-Accel-Buffering", "no")
-			.body(streams.open(threadId, replay, activeRuns));
+			.body(streams.open(threadId, replay, activeRuns, orchestrator.activeStreamedParts(threadId)));
 	}
 
 	@PostMapping("/chat/threads/{threadId}/cancel")

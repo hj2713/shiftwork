@@ -70,3 +70,17 @@ it('keeps reconnecting timed-out healthy streams and bounds connections that onl
   }
   expect(onError).toHaveBeenCalledOnce()
 })
+
+it('drains the tail and completion after a terminal status frame', async () => {
+  const request = vi.mocked(fetch).mockResolvedValue(response(
+    'id: 12\nevent: run.status\ndata: {"status":"SUCCEEDED","runtimePhase":"COMPLETED"}\n\n',
+    'id: 13\nevent: run.delta\ndata: {"sequence":13,"text":"final buffered tail"}\n\n',
+    'event: run.completed\ndata: {"status":"SUCCEEDED","outputText":"full text","usage":{"outputTokens":9}}\n\n',
+  ))
+  const onEvent = vi.fn()
+  const closed = new Promise<void>((resolve) => streamRunEvents('token', 'company', 'run', { onEvent, onClose: resolve }))
+  await closed
+  expect(onEvent.mock.calls.map(([event]) => event.type)).toEqual(['run.status', 'run.delta', 'run.completed'])
+  expect(onEvent.mock.calls[2][0]).toMatchObject({ outputText: 'full text', usage: { outputTokens: 9 } })
+  expect(request).toHaveBeenCalledTimes(1)
+})

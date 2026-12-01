@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { executeRun } from './providers.mjs'
 import { ProtocolError } from './protocol.mjs'
+import { prepareRunWorkspace } from './workspace.mjs'
 
 const tokenDenied = error => error instanceof ProtocolError && error.status === 401
 
@@ -33,7 +34,7 @@ async function report(client, id, result) {
 }
 
 export async function work(client, device, shutdown, {
-  execute = executeRun, heartbeatMs = 10000, pollMs = 1500, warn = () => {},
+  execute = executeRun, heartbeatMs = 10000, pollMs = 1500, warn = () => {}, workspaceRoot,
 } = {}) {
   const stop = new AbortController()
   const signal = AbortSignal.any([shutdown, stop.signal])
@@ -66,29 +67,116 @@ export async function work(client, device, shutdown, {
     while (!signal.aborted) {
       if (online) {
         try {
-          const [run] = await client.post('/runs/claim', { maxRuns: 1 })
+          const claimBody = {
+            maxRuns: 1,
+            ...(Array.isArray(device.detectedProviders) && device.detectedProviders.length
+              ? { detectedProviders: device.detectedProviders } : {}),
+          }
+          const [run] = await client.post('/runs/claim', claimBody)
           if (run) {
             const cancel = new AbortController()
             active = { id: run.runId, cancel }
+            let workspace
             try {
+              workspace = await prepareRunWorkspace(run, { client, workspaceRoot })
               const timeout = Number.isInteger(run.timeoutSec) && run.timeoutSec > 0 ? Math.min(3600, run.timeoutSec) : 300
               const runSignal = AbortSignal.any([signal, cancel.signal, AbortSignal.timeout(timeout * 1000)])
-              let result = await execute(run, runSignal)
-              const payloadJson = preview(result.outputText)
-              if (payloadJson && !signal.aborted) {
+              let eventQueue = Promise.resolve()
+              let lastSequence = 0
+              const onEvent = event => {
+                if (Number.isInteger(event?.sequence) && event.sequence > lastSequence) {
+                  lastSequence = event.sequence
+                }
+                eventQueue = eventQueue.then(async () => {
+                  if (signal.aborted) return
+                  try {
+                    const ack = await client.post('/runs/' + run.runId + '/events', { events: [event] })
+                    if (ack.cancelRequested) cancel.abort()
+                  } catch (error) {
+                    if (tokenDenied(error)) {
+                      fatal = error
+                      stop.abort()
+                    } else {
+                      warn('Live event did not reach Shiftwork.')
+                    }
+                  }
+                })
+                return eventQueue
+              }
+              let result = await execute(run, runSignal, { cwd: workspace.workDir, client, onEvent })
+              await eventQueue
+              const inlineCap = Number.isInteger(run.acp?.maxSpillInlineBytes) && run.acp.maxSpillInlineBytes > 0
+                ? run.acp.maxSpillInlineBytes : 4096
+              if (!result.streamed && result.outputText && Buffer.byteLength(result.outputText, 'utf8') > inlineCap && !signal.aborted) {
                 try {
-                  const ack = await client.post('/runs/' + run.runId + '/events', { events: [{
-                    sequence: 1, eventType: 'token', occurredAt: new Date().toISOString(), payloadJson,
-                  }] })
-                  if (ack.cancelRequested) cancel.abort()
-                } catch (error) {
-                  if (tokenDenied(error)) throw error
-                  warn('Live preview did not reach Shiftwork.')
+                  const byteLen = Buffer.byteLength(result.outputText, 'utf8')
+                  const spill = byteLen > 4 * 1024 * 1024 && typeof client.postText === 'function'
+                    ? await client.postText('/runs/' + run.runId + '/spills/stream', result.outputText, {
+                      headers: { 'X-Shiftwork-Spill-StreamKind': 'combined', 'X-Shiftwork-Spill-ToolName': 'run_output' },
+                    })
+                    : await client.post('/runs/' + run.runId + '/spills', {
+                      streamKind: 'combined',
+                      content: result.outputText,
+                      toolName: 'run_output',
+                    }, { timeoutMs: 30000 })
+                  lastSequence += 1
+                  await client.post('/runs/' + run.runId + '/events', {
+                    events: [{
+                      sequence: lastSequence,
+                      eventType: 'tool_result',
+                      occurredAt: new Date().toISOString(),
+                      payloadJson: JSON.stringify({
+                        toolName: 'Run output',
+                        summary: 'Combined output offloaded to Spill-Store',
+                        stepStatus: 'COMPLETED',
+                        spillId: spill.spillId,
+                        spillByteSize: spill.byteSize,
+                        spillLineCount: spill.lineCount,
+                        streamKind: spill.streamKind,
+                        preview: spill.previewText,
+                      }),
+                    }],
+                  })
+                } catch {}
+              } else if (!result.streamed) {
+                const payloadJson = preview(result.outputText)
+                if (payloadJson && !signal.aborted) {
+                  try {
+                    lastSequence += 1
+                    const ack = await client.post('/runs/' + run.runId + '/events', { events: [{
+                      sequence: lastSequence, eventType: 'token', occurredAt: new Date().toISOString(), payloadJson,
+                    }] })
+                    if (ack.cancelRequested) cancel.abort()
+                  } catch (error) {
+                    if (tokenDenied(error)) throw error
+                    warn('Live preview did not reach Shiftwork.')
+                  }
                 }
               }
               if (cancel.signal.aborted || signal.aborted) result = { terminalStatus: 'CANCELLED', failureKind: 'CANCELLED' }
+              const workspaceOutcome = await workspace.inspectOutcome().catch(() => undefined)
+              if (workspaceOutcome && !result.workspace) {
+                result = { ...result, workspace: workspaceOutcome }
+              }
+              if (!cancel.signal.aborted && !signal.aborted
+                && workspaceOutcome?.headCommitSha
+                && workspaceOutcome.headCommitSha !== workspaceOutcome.baseCommitSha
+                && typeof client.postBuffer === 'function'
+                && typeof workspace.createRunBundle === 'function') {
+                try {
+                  const bundle = await workspace.createRunBundle()
+                  if (bundle && bundle.length > 0) {
+                    await client.postBuffer('/runs/' + run.runId + '/workspace/bundle', bundle)
+                  }
+                } catch {
+                  warn('Could not push runner workspace bundle to Shiftwork.')
+                }
+              }
               await report(client, run.runId, result)
             } finally {
+              if (workspace) {
+                await workspace.cleanup({ removeWorktree: true, preserveBranch: true }).catch(() => {})
+              }
               active = undefined
             }
           }

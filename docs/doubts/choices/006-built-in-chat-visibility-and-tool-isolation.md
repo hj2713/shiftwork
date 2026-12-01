@@ -21,7 +21,7 @@ Status: Confirmed (`D-126`, `D-127`, `D-128`, `D-129`). Implementation specs liv
 4. **Per-agent private tools (Gmail) with capability tokens (`D-129`)**
    - Personal OAuth tool integrations (starting with read-only **Gmail**) belong strictly to one `(company_id, owner_user_id, agent_id)` grant. Other agents in the same company cannot access another person's Gmail.
    - Load effective grants once at run start (cached by `(agent_id, permissions_version)`) and issue a short-lived **HMAC-SHA256 signed capability token** encoding a bitwise `&` (`AND`) permission mask plus exact allowed `tool_connection_id` values. Tool endpoints verify the signature, mask, and owner in memory with zero per-call DB hits.
-   - MCP server endpoints for external tool invocation remain deferred until these core chat and capability paths are complete.
+   - MCP server endpoints (`shiftwork-mcp`) remain deferred until Phase 2 of the coding harness ([Choice 007](007-coding-harness-workspaces-and-verification.md), `D-132`), where these exact capability tokens govern Universal ACP tool sessions.
 
 ## Alternatives Considered and Why Not
 

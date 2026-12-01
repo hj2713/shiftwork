@@ -31,8 +31,26 @@ public interface ToolGrantRepository extends ShiftworkRepository {
 		byte[] encryptedAccessToken,
 		byte[] accessIv,
 		Instant accessExpiresAt,
-		ToolConnectionStatus status
-	) {}
+		ToolConnectionStatus status,
+		long tokenGeneration
+	) {
+		public ToolConnectionTokenRecord(
+			UUID id,
+			UUID companyId,
+			UUID ownerUserId,
+			ToolKind toolKind,
+			String accountLabel,
+			byte[] encryptedRefreshToken,
+			byte[] refreshIv,
+			byte[] encryptedAccessToken,
+			byte[] accessIv,
+			Instant accessExpiresAt,
+			ToolConnectionStatus status
+		) {
+			this(id, companyId, ownerUserId, toolKind, accountLabel, encryptedRefreshToken, refreshIv,
+				encryptedAccessToken, accessIv, accessExpiresAt, status, 1L);
+		}
+	}
 
 	record GrantedToolConnection(
 		UUID grantId,
@@ -68,6 +86,14 @@ public interface ToolGrantRepository extends ShiftworkRepository {
 
 	void updateConnectionAccessToken(UUID connectionId, byte[] encryptedAccessToken, byte[] accessIv,
 		Instant accessExpiresAt, byte[] encryptedRefreshToken, byte[] refreshIv);
+
+	default boolean updateConnectionAccessTokenIfGeneration(UUID connectionId, long expectedGeneration,
+		byte[] encryptedAccessToken, byte[] accessIv, Instant accessExpiresAt,
+		byte[] encryptedRefreshToken, byte[] refreshIv) {
+		updateConnectionAccessToken(connectionId, encryptedAccessToken, accessIv, accessExpiresAt,
+			encryptedRefreshToken, refreshIv);
+		return true;
+	}
 
 	void markConnectionStatus(UUID connectionId, ToolConnectionStatus status);
 

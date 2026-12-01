@@ -69,6 +69,14 @@ public class CapabilityTokenService {
 		long capabilityMask
 	) {}
 
+	public record VerifiedAgentRunAccess(
+		UUID runId,
+		UUID companyId,
+		UUID ownerUserId,
+		UUID agentId,
+		int permissionsVersion
+	) {}
+
 	@Autowired
 	public CapabilityTokenService(
 		@Value("${shiftwork.capability-signing-key:}") String encodedKey,
@@ -220,6 +228,53 @@ public class CapabilityTokenService {
 		return new VerifiedToolAccess(payload.runId(), payload.companyId(), payload.ownerUserId(),
 			payload.agentId(), match.grantId(), match.toolConnectionId(), match.toolKind(),
 			match.accountLabel(), match.capabilityMask());
+	}
+
+	public VerifiedAgentRunAccess verifyAgentRunToken(String token, UUID expectedCompanyId) {
+		TokenPayload payload = decodeAndValidateSignature(token);
+		if (payload.runId() == null || payload.companyId() == null
+			|| payload.ownerUserId() == null || payload.agentId() == null) {
+			throw denied("Capability token is missing run or agent identity claims.");
+		}
+		if (expectedCompanyId != null && !expectedCompanyId.equals(payload.companyId())) {
+			throw denied("Capability token company mismatch.");
+		}
+		return new VerifiedAgentRunAccess(
+			payload.runId(), payload.companyId(), payload.ownerUserId(),
+			payload.agentId(), payload.permissionsVersion());
+	}
+
+	private TokenPayload decodeAndValidateSignature(String token) {
+		if (token == null || token.isBlank()) {
+			throw denied("Tool capability token is missing or invalid.");
+		}
+		int dot = token.indexOf('.');
+		if (dot <= 0 || dot == token.length() - 1 || token.indexOf('.', dot + 1) >= 0) {
+			throw denied("Malformed capability token.");
+		}
+		String encodedPayload = token.substring(0, dot);
+		String providedSig = token.substring(dot + 1);
+		String expectedSig = sign(encodedPayload);
+		if (!MessageDigest.isEqual(
+			expectedSig.getBytes(StandardCharsets.UTF_8),
+			providedSig.getBytes(StandardCharsets.UTF_8))) {
+			throw denied("Invalid capability token signature.");
+		}
+		TokenPayload payload;
+		try {
+			byte[] raw = Base64.getUrlDecoder().decode(encodedPayload);
+			payload = json.readValue(new String(raw, StandardCharsets.UTF_8), TokenPayload.class);
+		} catch (RuntimeException ex) {
+			throw denied("Unreadable capability token.");
+		}
+		if (payload.expEpochSec() <= Instant.now().getEpochSecond()) {
+			throw denied("Capability token expired.");
+		}
+		int minVersion = minAgentVersion.getOrDefault(payload.agentId(), 0);
+		if (payload.permissionsVersion() < minVersion) {
+			throw denied("Agent tool permissions were updated; capability token revoked.");
+		}
+		return payload;
 	}
 
 	private String sign(String data) {

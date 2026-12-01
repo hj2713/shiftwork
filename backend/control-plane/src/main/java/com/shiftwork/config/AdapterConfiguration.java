@@ -1,5 +1,6 @@
 package com.shiftwork.config;
 
+import com.shiftwork.adapter.acp.AcpHostAdapter;
 import com.shiftwork.adapter.api.ApiKeyAdapterDispatcher;
 import com.shiftwork.adapter.cli.CliAdapterRegistry;
 import com.shiftwork.adapter.cli.CliAgentAdapter;
@@ -18,6 +19,9 @@ import com.shiftwork.tool.core.ToolAdapter;
 import com.shiftwork.tool.core.ToolAdapterRegistry;
 import com.shiftwork.tool.gmail.GmailToolAdapter;
 import com.shiftwork.tools.GoogleGmailProperties;
+import com.shiftwork.workspace.ExecutionWorkspaceManager;
+import com.shiftwork.workspace.GitExecutionWorkspaceManager;
+import java.nio.file.Path;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -71,6 +75,17 @@ public class AdapterConfiguration {
 	}
 
 	@Bean
+	AcpHostAdapter acpHostAdapter(
+		JsonMapper json,
+		@Value("${shiftwork.acp.command-override:}") String commandOverride
+	) {
+		List<String> override = (commandOverride == null || commandOverride.isBlank())
+			? null
+			: java.util.Arrays.stream(commandOverride.strip().split("\\s+")).toList();
+		return new AcpHostAdapter(json, override);
+	}
+
+	@Bean
 	GmailToolAdapter gmailToolAdapter(GoogleGmailProperties properties, OutputRedactor redactor, JsonMapper json) {
 		return new GmailToolAdapter(properties.apiBaseUrl(), json, null, redactor::redact);
 	}
@@ -87,5 +102,13 @@ public class AdapterConfiguration {
 			List.of(markdown, new PlainTextDocumentHandler(), new JsonDocumentHandler(json)),
 			markdown
 		);
+	}
+
+	@Bean
+	ExecutionWorkspaceManager executionWorkspaceManager(ShiftworkProperties properties) {
+		String configured = properties == null || properties.storageDir() == null || properties.storageDir().isBlank()
+			? "./data/storage"
+			: properties.storageDir().strip();
+		return new GitExecutionWorkspaceManager(Path.of(configured));
 	}
 }

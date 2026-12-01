@@ -2,6 +2,7 @@ package com.shiftwork.chat;
 
 import com.shiftwork.api.ApiException;
 import com.shiftwork.domain.ChatModels.AgentTraceSpan;
+import com.shiftwork.domain.ChatModels.ChatContentPart;
 import com.shiftwork.domain.ChatModels.ChatMessage;
 import com.shiftwork.domain.ChatModels.ToolCallTraceSummary;
 import com.shiftwork.domain.RunStatus;
@@ -47,11 +48,26 @@ public class ChatStreamService {
 		}
 	}
 
+	public record StreamedRunPart(
+		UUID runId,
+		UUID agentId,
+		String agentName,
+		String partId,
+		int order,
+		String state,
+		ChatContentPart part
+	) {}
+
 	public SseEmitter open(UUID threadId, List<ChatMessage> replayMessages) {
-		return open(threadId, replayMessages, List.of());
+		return open(threadId, replayMessages, List.of(), Map.of());
 	}
 
 	public SseEmitter open(UUID threadId, List<ChatMessage> replayMessages, List<AgentTraceSpan> activeRuns) {
+		return open(threadId, replayMessages, activeRuns, Map.of());
+	}
+
+	public SseEmitter open(UUID threadId, List<ChatMessage> replayMessages, List<AgentTraceSpan> activeRuns,
+		Map<UUID, List<StreamedRunPart>> activeRunParts) {
 		if (!slots.tryAcquire()) {
 			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_STREAM_BUSY",
 				"Chat stream capacity is temporarily unavailable");
@@ -92,6 +108,10 @@ public class ChatStreamService {
 						active.agentId(), active.agentName(), active.hopDepth(),
 						active.status(), true, Instant.now()), null);
 				}
+				List<StreamedRunPart> parts = activeRunParts == null ? List.of() : activeRunParts.getOrDefault(active.runId(), List.of());
+				for (StreamedRunPart part : parts) {
+					sendRaw(sub, "chat.run.part", runPartPayload(part), null);
+				}
 			}
 		} catch (IOException | RuntimeException ex) {
 			cleanup.run();
@@ -102,6 +122,16 @@ public class ChatStreamService {
 
 	public void emitMessage(UUID threadId, ChatMessage message) {
 		broadcast(threadId, "chat.message", Map.of("message", message), Long.toString(message.seq()));
+	}
+
+	public void emitTaskActivity(UUID threadId, com.shiftwork.domain.TaskModels.TaskActivityEntry activity) {
+		if (threadId == null || activity == null) return;
+		broadcast(threadId, "task.activity", Map.of("activity", activity), null);
+	}
+
+	public void emitTaskClarification(UUID threadId, com.shiftwork.domain.TaskPhase2Models.TaskClarification clarification) {
+		if (threadId == null || clarification == null) return;
+		broadcast(threadId, "task.clarification", Map.of("clarification", clarification), null);
 	}
 
 	public void emitRunStarted(UUID threadId, UUID runId, UUID parentRunId, UUID traceId,
@@ -141,6 +171,23 @@ public class ChatStreamService {
 		body.put("sequence", sequence);
 		body.put("text", text);
 		broadcast(threadId, "chat.run.token", body, null);
+	}
+
+	public void emitRunPart(UUID threadId, StreamedRunPart part) {
+		broadcast(threadId, "chat.run.part", runPartPayload(part), null);
+	}
+
+	private static Map<String, Object> runPartPayload(StreamedRunPart part) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("runId", part.runId());
+		body.put("agentId", part.agentId());
+		body.put("agentName", part.agentName());
+		body.put("messageId", null);
+		body.put("partId", part.partId());
+		body.put("order", part.order());
+		body.put("state", part.state());
+		body.put("part", part.part());
+		return body;
 	}
 
 	public void emitRunTool(UUID threadId, UUID runId, UUID agentId, String agentName, ToolCallTraceSummary tool) {

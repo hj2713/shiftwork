@@ -9,6 +9,7 @@ import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -60,8 +61,13 @@ class RunStreamService {
 			var id = run.id();
 			Instant heartbeat = Instant.now().plus(HEARTBEAT_INTERVAL);
 			Instant deadline = Instant.now().plus(TIMEOUT);
-			send(emitter, "run.started", Map.of("runId", id, "status", run.status(),
-				"timestamp", run.startedAt() == null ? run.createdAt() : run.startedAt()), null);
+			var started = new LinkedHashMap<String, Object>();
+			started.put("runId", id);
+			started.put("status", run.status());
+			if (run.runtimePhase() != null) started.put("runtimePhase", run.runtimePhase().name());
+			if (run.acpEngineId() != null) started.put("engineId", run.acpEngineId());
+			started.put("timestamp", run.startedAt() == null ? run.createdAt() : run.startedAt());
+			send(emitter, "run.started", started, null);
 			var lastStatus = run.status();
 			var streamRedactor = redactor.newStreamRedactor();
 			int lastTokenSeq = 0;
@@ -129,11 +135,51 @@ class RunStreamService {
 						"text", safe), event.cursor());
 				}
 			}
-		} else if ("tool_call".equals(event.eventType())) {
+		} else if ("status".equals(event.eventType())) {
 			var payload = json.readTree(event.payloadJson());
-			send(emitter, "run.tool_call", Map.of("runId", run.id(), "sequence", event.sequence(),
-				"toolName", redactor.redact(payload.path("toolName").asString("Tool")),
-				"summary", redactor.redact(payload.path("summary").asString(""))), event.cursor());
+			var body = new LinkedHashMap<String, Object>();
+			body.put("runId", run.id());
+			body.put("sequence", event.sequence());
+			String statusText = payload.path("status").asString("");
+			body.put("status", statusText.isBlank() ? run.status().name() : statusText);
+			putIfPresent(body, "runtimePhase", payload.path("runtimePhase").asString(""));
+			putIfPresent(body, "stepId", payload.path("stepId").asString(""));
+			putIfPresent(body, "engineId", payload.path("engineId").asString(""));
+			putIfPresent(body, "approvalId", payload.path("approvalId").asString(""));
+			String summary = payload.path("summary").asString("");
+			if (!summary.isBlank()) body.put("summary", redactor.redact(summary));
+			send(emitter, "run.status", body, event.cursor());
+		} else if ("tool_call".equals(event.eventType()) || "tool_result".equals(event.eventType())) {
+			var payload = json.readTree(event.payloadJson());
+			var body = new LinkedHashMap<String, Object>();
+			body.put("runId", run.id());
+			body.put("sequence", event.sequence());
+			body.put("toolName", redactor.redact(payload.path("toolName").asString("Tool")));
+			body.put("summary", redactor.redact(payload.path("summary").asString("")));
+			putIfPresent(body, "stepId", payload.path("stepId").asString(""));
+			putIfPresent(body, "category", payload.path("category").asString(""));
+			String stepStatus = payload.path("stepStatus").asString("");
+			if (stepStatus.isBlank() && "tool_result".equals(event.eventType())) {
+				stepStatus = "COMPLETED";
+			}
+			putIfPresent(body, "stepStatus", stepStatus);
+			putIfPresent(body, "spillId", payload.path("spillId").asString(""));
+			if (payload.hasNonNull("spillByteSize") && payload.path("spillByteSize").isNumber()) {
+				body.put("spillByteSize", payload.path("spillByteSize").asLong());
+			}
+			if (payload.hasNonNull("spillLineCount") && payload.path("spillLineCount").isNumber()) {
+				body.put("spillLineCount", payload.path("spillLineCount").asInt());
+			}
+			putIfPresent(body, "streamKind", payload.path("streamKind").asString(""));
+			String preview = payload.path("preview").asString("");
+			if (!preview.isBlank()) body.put("preview", redactor.redact(preview));
+			send(emitter, "run.tool_call", body, event.cursor());
+		}
+	}
+
+	private static void putIfPresent(Map<String, Object> target, String key, String value) {
+		if (value != null && !value.isBlank()) {
+			target.put(key, value);
 		}
 	}
 

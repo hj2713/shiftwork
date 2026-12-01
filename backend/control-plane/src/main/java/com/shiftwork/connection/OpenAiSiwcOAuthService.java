@@ -185,9 +185,16 @@ public class OpenAiSiwcOAuthService {
 			String last4 = refreshed.accessToken().length() >= 4
 				? refreshed.accessToken().substring(refreshed.accessToken().length() - 4) : "siwc";
 			Instant nextExpiry = Instant.now().plusSeconds(Math.max(60L, refreshed.expiresInSec()));
-			connections.updateOAuthTokens(connectionId,
+			boolean updated = connections.updateOAuthTokensIfGeneration(connectionId, record.tokenGeneration(),
 				new ConnectionRepository.ProtectedKey(sealed.ciphertext(), sealed.iv(), last4),
 				nextExpiry, Instant.now());
+			if (!updated) {
+				// Another serialized transaction advanced the generation; reload the committed token.
+				var latest = connections.lockOAuthConnection(connectionId).orElseThrow(ApiException::notFound);
+				String latestPayload = vault.decrypt(connectionId, latest.scope(), principal,
+					new SecretVaultService.SealedSecret(latest.encryptedSecret(), latest.secretIv()));
+				return json.readValue(latestPayload, OAuthTokens.class).accessToken();
+			}
 			return refreshed.accessToken();
 		} catch (Exception ex) {
 			connections.markOAuthFailure(connectionId, ConnectionHealth.NEEDS_REAUTH, RunFailureKind.AUTH_EXPIRED,

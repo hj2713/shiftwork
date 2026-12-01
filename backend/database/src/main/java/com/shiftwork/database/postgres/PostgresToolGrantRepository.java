@@ -100,7 +100,8 @@ class PostgresToolGrantRepository implements ToolGrantRepository {
 	public Optional<ToolConnectionTokenRecord> lockConnectionForRefresh(UUID connectionId) {
 		return db.fetchOptional("""
 			select id, company_id, owner_user_id, tool_kind, account_label,
-			       encrypted_refresh_token, refresh_iv, encrypted_access_token, access_iv, access_expires_at, status
+			       encrypted_refresh_token, refresh_iv, encrypted_access_token, access_iv, access_expires_at,
+			       status, token_generation
 			  from shiftwork_runtime.user_tool_connections
 			 where id = ?
 			 for update
@@ -115,7 +116,8 @@ class PostgresToolGrantRepository implements ToolGrantRepository {
 			r.get(7, byte[].class),
 			r.get(8, byte[].class),
 			r.get(9, Instant.class),
-			r.get(10, ToolConnectionStatus.class)
+			r.get(10, ToolConnectionStatus.class),
+			r.get(11, long.class)
 		));
 	}
 
@@ -127,10 +129,28 @@ class PostgresToolGrantRepository implements ToolGrantRepository {
 			   set encrypted_access_token = ?, access_iv = ?, access_expires_at = cast(? as timestamptz),
 			       encrypted_refresh_token = coalesce(?, encrypted_refresh_token),
 			       refresh_iv = coalesce(?, refresh_iv),
+			       token_generation = token_generation + 1,
 			       status = 'CONNECTED',
 			       updated_at = clock_timestamp()
 			 where id = ?
 			""", encryptedAccessToken, accessIv, accessExpiresAt, encryptedRefreshToken, refreshIv, connectionId);
+	}
+
+	@Override
+	public boolean updateConnectionAccessTokenIfGeneration(UUID connectionId, long expectedGeneration,
+		byte[] encryptedAccessToken, byte[] accessIv, Instant accessExpiresAt,
+		byte[] encryptedRefreshToken, byte[] refreshIv) {
+		return db.execute("""
+			update shiftwork_runtime.user_tool_connections
+			   set encrypted_access_token = ?, access_iv = ?, access_expires_at = cast(? as timestamptz),
+			       encrypted_refresh_token = coalesce(?, encrypted_refresh_token),
+			       refresh_iv = coalesce(?, refresh_iv),
+			       token_generation = token_generation + 1,
+			       status = 'CONNECTED',
+			       updated_at = clock_timestamp()
+			 where id = ? and token_generation = ?
+			""", encryptedAccessToken, accessIv, accessExpiresAt, encryptedRefreshToken, refreshIv,
+			connectionId, expectedGeneration) == 1;
 	}
 
 	@Override

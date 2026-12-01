@@ -119,6 +119,28 @@ public class ChatService {
 		return repo.findThread(companyId, ownerUserId, threadId);
 	}
 
+	public Optional<ChatThreadSummary> findTaskThread(UUID companyId, UUID taskId) {
+		return repo.findTaskThread(companyId, taskId);
+	}
+
+	@Transactional
+	public ThreadCreationResult findOrCreateTaskThread(UUID companyId, UUID ownerUserId, UUID taskId,
+		String title, List<UUID> participantAgentIds) {
+		List<UUID> participants = CollectionUtils.deduplicatePreserveOrder(participantAgentIds);
+		String cleanTitle = TextUtils.truncate(TextUtils.defaultIfBlank(title, "Task discussion"), 160);
+		var result = repo.findOrCreateTaskThread(UUID.randomUUID(), companyId, ownerUserId, taskId, cleanTitle, participants);
+		if (result.created()) {
+			audit.record(companyId, null, null, ownerUserId, AuditAction.CHAT_THREAD_CREATED, "CHAT_THREAD",
+				result.thread().id(), "Created task blackboard thread");
+		}
+		return new ThreadCreationResult(result.thread(), !result.created());
+	}
+
+	@Transactional
+	public void addThreadParticipant(UUID companyId, UUID threadId, UUID agentId) {
+		repo.addThreadParticipant(companyId, threadId, agentId);
+	}
+
 	@Transactional
 	public ChatThreadSummary updateThread(AuthenticatedUser user, UUID companyId, UUID threadId,
 		String title, List<UUID> participantAgentIds) {
@@ -142,10 +164,46 @@ public class ChatService {
 	}
 
 	public List<ChatMessage> listMessages(AuthenticatedUser user, UUID companyId, UUID threadId, Long afterSeq, Integer limit) {
+		return listMessages(user, companyId, threadId, afterSeq, null, null, limit);
+	}
+
+	public List<ChatMessage> listMessages(AuthenticatedUser user, UUID companyId, UUID threadId,
+		Long afterSeq, Long beforeSeq, UUID aroundMessageId, Integer limit) {
 		getThread(user, companyId, threadId);
+		int modes = (afterSeq != null ? 1 : 0) + (beforeSeq != null ? 1 : 0) + (aroundMessageId != null ? 1 : 0);
+		if (modes > 1) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_INPUT",
+				"Specify at most one of afterSeq, beforeSeq, or aroundMessageId");
+		}
+		int clampedLimit = limit == null ? 100 : Math.max(1, Math.min(limit, 200));
+		if (beforeSeq != null) {
+			long seq = Math.max(1L, beforeSeq);
+			return repo.listMessagesBefore(companyId, threadId, seq, clampedLimit);
+		}
+		if (aroundMessageId != null) {
+			ChatMessage anchor = repo.findMessage(companyId, aroundMessageId)
+				.filter(m -> threadId.equals(m.threadId()))
+				.orElseThrow(ApiException::notFound);
+			return repo.listMessagesAround(companyId, threadId, anchor.seq(), clampedLimit);
+		}
+		long seq = afterSeq == null ? 0L : Math.max(0L, afterSeq);
+		return repo.listMessages(companyId, threadId, seq, clampedLimit);
+	}
+
+	public ChatMessageRepliesResponse listDirectReplies(AuthenticatedUser user, UUID companyId, UUID threadId,
+		UUID messageId, Long afterSeq, Integer limit) {
+		getThread(user, companyId, threadId);
+		ChatMessage parent = repo.findMessage(companyId, messageId)
+			.filter(m -> threadId.equals(m.threadId()))
+			.orElseThrow(ApiException::notFound);
 		long seq = afterSeq == null ? 0L : Math.max(0L, afterSeq);
 		int clampedLimit = limit == null ? 100 : Math.max(1, Math.min(limit, 200));
-		return repo.listMessages(companyId, threadId, seq, clampedLimit);
+		List<ChatMessage> fetched = repo.listDirectReplies(companyId, threadId, messageId, seq, clampedLimit + 1);
+		boolean hasMore = fetched.size() > clampedLimit;
+		List<ChatMessage> replies = hasMore ? List.copyOf(fetched.subList(0, clampedLimit)) : fetched;
+		Long nextAfterSeq = hasMore && !replies.isEmpty() ? replies.getLast().seq() : null;
+		int totalReplies = repo.countDirectReplies(companyId, threadId, messageId);
+		return new ChatMessageRepliesResponse(parent, replies, totalReplies, hasMore, nextAfterSeq);
 	}
 
 	public List<ChatMessage> recentMessagesForPrompt(UUID companyId, UUID threadId, int limit) {
@@ -158,15 +216,51 @@ public class ChatService {
 
 	@Transactional
 	public ChatMessage appendHumanMessage(UUID companyId, UUID threadId, UUID userId, String bodyText, UUID replyToMessageId) {
-		return repo.appendMessage(UUID.randomUUID(), companyId, threadId, ChatSenderKind.HUMAN,
-			userId, null, replyToMessageId, null, 0, redactor.redact(bodyText), null);
+		return appendHumanMessageIdempotent(companyId, threadId, userId, bodyText, replyToMessageId, null).message();
+	}
+
+	@Transactional
+	public ChatRepository.ChatMessageResult appendHumanMessageIdempotent(UUID companyId, UUID threadId, UUID userId,
+		String bodyText, UUID replyToMessageId, String clientRequestId) {
+		return repo.appendMessageIdempotent(UUID.randomUUID(), companyId, threadId, ChatSenderKind.HUMAN,
+			userId, null, replyToMessageId, null, 0, redactor.redact(bodyText), List.of(), null, clientRequestId);
+	}
+
+	@Transactional
+	public List<ChatMessage> listThreadMessagesForInternal(UUID companyId, UUID threadId, long afterSeq, int limit) {
+		return repo.listMessages(companyId, threadId, afterSeq, limit);
+	}
+
+	@Transactional
+	public List<ChatMessage> listThreadMessagesBeforeSeqForInternal(UUID companyId, UUID threadId, Long beforeSeq, int limit) {
+		return repo.listMessagesBefore(companyId, threadId, beforeSeq == null ? Long.MAX_VALUE : beforeSeq, limit);
+	}
+
+	@Transactional
+	public List<ChatMessage> listThreadMessagesBeforeTimestampForInternal(UUID companyId, UUID threadId,
+		java.time.Instant beforeCreatedAt, UUID beforeId, int limit) {
+		return repo.listMessagesBeforeTimestamp(companyId, threadId, beforeCreatedAt, beforeId, limit);
 	}
 
 	@Transactional
 	public ChatMessage appendAgentMessage(UUID companyId, UUID threadId, UUID agentId, UUID replyToMessageId,
 		UUID runId, int hopDepth, String bodyText, UUID handoffTargetAgentId) {
+		return appendAgentMessage(companyId, threadId, agentId, replyToMessageId,
+			runId, hopDepth, bodyText, List.of(), handoffTargetAgentId);
+	}
+
+	@Transactional
+	public ChatMessage appendAgentMessage(UUID companyId, UUID threadId, UUID agentId, UUID replyToMessageId,
+		UUID runId, int hopDepth, String bodyText, List<ChatContentPart> contentParts, UUID handoffTargetAgentId) {
 		return repo.appendMessage(UUID.randomUUID(), companyId, threadId, ChatSenderKind.AGENT,
-			null, agentId, replyToMessageId, runId, hopDepth, redactor.redact(bodyText), handoffTargetAgentId);
+			null, agentId, replyToMessageId, runId, hopDepth, redactor.redact(bodyText), contentParts, handoffTargetAgentId);
+	}
+
+	@Transactional
+	public ChatRepository.ChatMessageResult appendAgentMessageIdempotent(UUID companyId, UUID threadId, UUID agentId,
+		UUID replyToMessageId, UUID runId, int hopDepth, String bodyText, String clientRequestId) {
+		return repo.appendMessageIdempotent(UUID.randomUUID(), companyId, threadId, ChatSenderKind.AGENT,
+			null, agentId, replyToMessageId, runId, hopDepth, redactor.redact(bodyText), List.of(), null, clientRequestId);
 	}
 
 	@Transactional
@@ -179,6 +273,12 @@ public class ChatService {
 	@Transactional
 	public TaskRepository.Summary turnIntoTask(AuthenticatedUser user, UUID companyId, UUID messageId,
 		String title, UUID assignedAgentId, TaskPriority priority) {
+		return turnIntoTask(user, companyId, messageId, title, assignedAgentId, priority, null);
+	}
+
+	@Transactional
+	public TaskRepository.Summary turnIntoTask(AuthenticatedUser user, UUID companyId, UUID messageId,
+		String title, UUID assignedAgentId, TaskPriority priority, TaskStatus status) {
 		UUID ownerId = companies.requireOwner(user, companyId);
 		ChatMessage msg = repo.findMessage(companyId, messageId).orElseThrow(ApiException::notFound);
 		if (msg.linkedTaskId() != null) {
@@ -188,10 +288,11 @@ public class ChatService {
 			? TextUtils.truncate(title.strip(), 240)
 			: deriveTitle(msg.bodyText());
 		UUID effectiveAgent = assignedAgentId != null ? assignedAgentId : msg.senderAgentId();
+		TaskStatus effectiveStatus = status == null ? TaskStatus.BACKLOG : status;
 		var created = tasks.create(user, companyId, new TaskRepository.Changes(
 			taskTitle,
 			TextUtils.truncate(msg.bodyText(), 4000),
-			TaskStatus.TODO,
+			effectiveStatus,
 			priority == null ? TaskPriority.MEDIUM : priority,
 			effectiveAgent,
 			null,
@@ -226,6 +327,10 @@ public class ChatService {
 
 	public void updateRunToolCallsSummary(UUID companyId, UUID runId, List<ToolCallTraceSummary> summary) {
 		repo.updateRunToolCallsSummary(companyId, runId, summary);
+	}
+
+	public List<ToolCallTraceSummary> findRunToolCallsSummary(UUID companyId, UUID runId) {
+		return repo.findRunToolCallsSummary(companyId, runId);
 	}
 
 	public void persistRunLog(UUID companyId, UUID runId, List<RunLogEntry> entries) {

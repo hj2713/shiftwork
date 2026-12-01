@@ -1,10 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { apiOrigin, pair, readConfig, saveConfig, protocol } from '../src/protocol.mjs'
 import { detectProviders, executeRun } from '../src/providers.mjs'
+import { createRunSandbox } from '../src/sandbox.mjs'
+import { prepareRunWorkspace } from '../src/workspace.mjs'
 import { work } from '../src/worker.mjs'
 
 test('pairing uses only the pairing code and saves a protected local runner token', async () => {
@@ -189,4 +191,91 @@ test('helper credential settings require the OS keyring and restrict Codex to Ch
     assert.equal(env.CODEX_HOME, '/isolated/device')
     return { status: 0, stdout: 'Logged in using ChatGPT', stderr: '' }
   })
+})
+
+test('createRunSandbox enforces 0o700 isolation and scrubs all ambient provider keys and secrets', async () => {
+  const sourceCodex = await mkdtemp(join(tmpdir(), 'shiftwork-src-codex-'))
+  try {
+    await writeFile(join(sourceCodex, 'auth.json'), '{"token":"authorized"}', { mode: 0o600 })
+    const sandbox = await createRunSandbox({
+      authKind: 'LOCAL_CHATGPT_SUBSCRIPTION',
+      sourceEnv: {
+        PATH: process.env.PATH,
+        HOME: '/Users/should-not-leak',
+        XDG_CONFIG_HOME: '/Users/should-not-leak/.config',
+        XDG_DATA_HOME: '/Users/should-not-leak/.local/share',
+        CODEX_HOME: sourceCodex,
+        OPENAI_API_KEY: 'sk-ambient-openai',
+        ANTHROPIC_API_KEY: 'sk-ambient-anthropic',
+        GEMINI_API_KEY: 'AIzaAmbientGemini',
+        CLAUDE_CODE_OAUTH_TOKEN: 'claude-ambient-oauth',
+        SHIFTWORK_VAULT_KEY: 'vault-secret',
+      },
+    })
+    try {
+      if (process.platform !== 'win32') {
+        assert.equal((await stat(sandbox.root)).mode & 0o777, 0o700)
+        assert.equal((await stat(sandbox.homeDir)).mode & 0o777, 0o700)
+        assert.equal((await stat(sandbox.xdgConfigHome)).mode & 0o777, 0o700)
+        assert.equal((await stat(sandbox.xdgDataHome)).mode & 0o777, 0o700)
+        assert.equal((await stat(sandbox.codexHome)).mode & 0o777, 0o700)
+        assert.equal((await stat(join(sandbox.codexHome, 'auth.json'))).mode & 0o777, 0o600)
+      }
+      assert.equal(sandbox.env.HOME, sandbox.homeDir)
+      assert.equal(sandbox.env.XDG_CONFIG_HOME, sandbox.xdgConfigHome)
+      assert.equal(sandbox.env.XDG_DATA_HOME, sandbox.xdgDataHome)
+      assert.equal(sandbox.env.CODEX_HOME, sandbox.codexHome)
+      assert.equal(sandbox.env.OPENAI_API_KEY, undefined)
+      assert.equal(sandbox.env.ANTHROPIC_API_KEY, undefined)
+      assert.equal(sandbox.env.GEMINI_API_KEY, undefined)
+      assert.equal(sandbox.env.CLAUDE_CODE_OAUTH_TOKEN, undefined)
+      assert.equal(sandbox.env.SHIFTWORK_VAULT_KEY, undefined)
+    } finally {
+      await sandbox.cleanup()
+    }
+  } finally {
+    await rm(sourceCodex, { recursive: true, force: true })
+  }
+})
+
+test('prepareRunWorkspace isolates concurrent git worktrees on conflicting files and cleans up cleanly', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'shiftwork-runner-ws-'))
+  try {
+    const companyId = '11111111-1111-1111-1111-111111111111'
+    const runA = {
+      runId: 'aaaa1111-1111-1111-1111-111111111111',
+      companyId,
+      workspace: { mode: 'SHIFTWORK_MANAGED', baseBranch: 'main', runBranch: 'shiftwork/run/aaaa1111-1111-1111-1111-111111111111' },
+    }
+    const runB = {
+      runId: 'bbbb2222-2222-2222-2222-222222222222',
+      companyId,
+      workspace: { mode: 'SHIFTWORK_MANAGED', baseBranch: 'main', runBranch: 'shiftwork/run/bbbb2222-2222-2222-2222-222222222222' },
+    }
+    const [wsA, wsB] = await Promise.all([
+      prepareRunWorkspace(runA, { workspaceRoot }),
+      prepareRunWorkspace(runB, { workspaceRoot }),
+    ])
+    assert.notEqual(wsA.workDir, wsB.workDir)
+    assert.equal(wsA.runBranch, 'shiftwork/run/aaaa1111-1111-1111-1111-111111111111')
+    assert.equal(wsB.runBranch, 'shiftwork/run/bbbb2222-2222-2222-2222-222222222222')
+
+    await writeFile(join(wsA.workDir, 'index.html'), '<h1>Run A</h1>', 'utf8')
+    await writeFile(join(wsB.workDir, 'index.html'), '<h1>Run B</h1>', 'utf8')
+    assert.equal(await readFile(join(wsA.workDir, 'index.html'), 'utf8'), '<h1>Run A</h1>')
+    assert.equal(await readFile(join(wsB.workDir, 'index.html'), 'utf8'), '<h1>Run B</h1>')
+
+    const outcomeA = await wsA.inspectOutcome()
+    assert.equal(outcomeA.hasChanges, true)
+    assert.equal(outcomeA.runBranch, wsA.runBranch)
+
+    await Promise.all([
+      wsA.cleanup({ removeWorktree: true, preserveBranch: true }),
+      wsB.cleanup({ removeWorktree: true, preserveBranch: true }),
+    ])
+    await assert.rejects(() => stat(wsA.workDir))
+    await assert.rejects(() => stat(wsB.workDir))
+  } finally {
+    await rm(workspaceRoot, { recursive: true, force: true })
+  }
 })

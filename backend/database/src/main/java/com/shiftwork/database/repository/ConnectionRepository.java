@@ -24,7 +24,13 @@ public interface ConnectionRepository extends ShiftworkRepository {
 
 	record OAuthTokenRecord(UUID connectionId, UUID ownerUserId, UUID companyId, ConnectionScope scope,
 		ConnectionAuthKind authKind, ConnectionHealth health, byte[] encryptedSecret, byte[] secretIv,
-		Instant accessExpiresAt) {}
+		Instant accessExpiresAt, long tokenGeneration) {
+		public OAuthTokenRecord(UUID connectionId, UUID ownerUserId, UUID companyId, ConnectionScope scope,
+			ConnectionAuthKind authKind, ConnectionHealth health, byte[] encryptedSecret, byte[] secretIv,
+			Instant accessExpiresAt) {
+			this(connectionId, ownerUserId, companyId, scope, authKind, health, encryptedSecret, secretIv, accessExpiresAt, 1L);
+		}
+	}
 
 	List<ConnectionSummary> list(UUID userId, UUID companyId);
 	Optional<ConnectionSummary> findAccessible(UUID userId, UUID id);
@@ -47,6 +53,11 @@ public interface ConnectionRepository extends ShiftworkRepository {
 	Optional<OAuthStateRecord> consumeOAuthState(String stateHash);
 	Optional<OAuthTokenRecord> lockOAuthConnection(UUID connectionId);
 	void updateOAuthTokens(UUID connectionId, ProtectedKey key, Instant accessExpiresAt, Instant refreshRotatedAt);
+	default boolean updateOAuthTokensIfGeneration(UUID connectionId, long expectedGeneration, ProtectedKey key,
+		Instant accessExpiresAt, Instant refreshRotatedAt) {
+		updateOAuthTokens(connectionId, key, accessExpiresAt, refreshRotatedAt);
+		return true;
+	}
 	default boolean reconnectCloudOAuth(UUID connectionId, UUID ownerUserId, ProtectedKey key, Instant accessExpiresAt,
 		Instant refreshRotatedAt) {
 		updateOAuthTokens(connectionId, key, accessExpiresAt, refreshRotatedAt);

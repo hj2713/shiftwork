@@ -63,8 +63,8 @@
       <p><strong>Stage 1 is underway.</strong> The backend checks Supabase sessions and lets signed-in owners create, list, open, and update private companies with workspace overview counts.</p>
       <p>All 21 backend tests passed from the shared test suite, including four company controller tests and seven integration tests with Docker-backed PostgreSQL. Chrome verified the sign-in screen and profile handoff to Spring Boot with a local test issuer. Live Google sign-in through hosted Supabase still needs a browser check.</p>
       <p>Backend work now includes agent settings, instruction files, runner pairing, company documents, and task tracking with document links. Manual handoff and atomic task starts are implemented in the backend. Runner claims, event ingestion, completion, and agent smoke runs are implemented. Scheduling, queued-run recovery, streaming, and lease expiry have PostgreSQL integration coverage. The source runner passed the browser workflow with a test provider. The backend tracker records Phase 1 and Phase 2 acceptance evidence case by case.</p>
-      <p>The frontend has agent DMs, company channels, live trace views, on-demand execution logs, and read-only Gmail grants per agent. Tasks created from chat link back to the source message after reload. Desktop and mobile checks passed with fixtures. The backend now supports durable chat run cancellation (thread and per-run), queued-work disposition, `replyToMessageId` prompt context, and active-run SSE replay (47 unit tests and 25 PostgreSQL integration tests passed). Chat cancellation and its queued-work controls passed desktop and mobile fixture checks. Signed-in chat streaming, cancellation against Spring Boot, and official Gmail OAuth still need browser verification. <a href="planning/STATUS.md#company-chat-and-personal-tools">Chat and Gmail status</a></p>
-      <p><a href="../tracker/agents/backend.md#implementation-handoff--november-28-2026">Backend handoff</a> · <a href="planning/STATUS.md">Full status and next steps</a> · <a href="doubts/choices/004-agent-communication-and-context.md">Research on agent handoffs and context</a></p>
+      <p>The frontend has agent DMs, company channels, live trace views, on-demand execution logs, and read-only Gmail grants per agent. Tasks created from chat link back to the source message after reload. Root messages show up to three indented replies; the full thread opens in a side pane without duplicate reply bubbles. Agent mentions display avatars and accent highlights. The mention picker shows roles and availability. The UI consumes V15 reply counts, direct reply loading, versioned `contentParts`, and `chat.run.part` streaming; charts, tables, metrics, and dashboards render through assistant-ui, while media parts show a placeholder. The backend implements reply-thread pagination, persisted content parts with server-bound provenance, SSE streaming/replay, and durable chat cancellation. Binary media upload/generation and live browser checks remain open. <a href="planning/STATUS.md#company-chat-and-personal-tools">Chat and Gmail status</a></p>
+      <p><a href="../tracker/agents/backend.md#implementation-handoff--november-28-2026">Backend handoff</a> · <a href="planning/STATUS.md">Full status and next steps</a> · <a href="doubts/choices/004-agent-communication-and-context.md">Research on agent handoffs and context</a> · <a href="doubts/choices/007-coding-harness-workspaces-and-verification.md">Choice 007: Long-Living Harness & ACP</a> · <a href="../tracker/agent%20harness/agent-coding-harness-roadmap.md">5-Phase Harness Roadmap</a></p>
     </section>
 
     <section aria-labelledby="prd-heading">
@@ -236,7 +236,7 @@
       "group": "Later",
       "title": "Give an agent access to the files or repository needed for a task when that workflow is supported.",
       "acceptance": "The run can access the files chosen for it. A subtask does not pick up unfinished changes unless they were shared with it.",
-      "status": "todo"
+      "status": "in_progress"
     },
     {
       "id": "RUN-06",
@@ -699,11 +699,11 @@
     },
     {
       "title": "Tasks and project docs",
-      "description": "Build saved tasks, scheduling, manual handoff, and company docs (RUN-01, RUN-03, RUN-06) after the company boundary is ready. Own the task and document code."
+      "description": "Saved tasks, scheduling, manual handoff, and company docs form the project workflow (RUN-01, RUN-03, RUN-06). Task Phase 2 adds the live blackboard, clarifications, wakeup status, and Needs your input. Desktop and mobile browser fixtures passed. See tracker/tasks/phase2.md for remaining backend checks."
     },
     {
       "title": "Browser app",
-      "description": "Phase 2 backend endpoints for Cloud BYOK adapters, emergency kill switch, org hierarchy, working hours, costs/budgets, approvals, revisions, working memory, secrets, CSV export, and in-place Cloud ChatGPT reconnect are now implemented and verified across 66 backend unit tests and 27 PostgreSQL integration tests alongside 81 Vitest frontend tests. Browser re-checks for pause writes, working-hours saves, and revision restores plus hosted Google and live Cloud ChatGPT runs remain open."
+      "description": "Harness Phase 1 & Phase 2 backend/runner stacks (managed Git workspaces, per-run worktrees, bounded concurrency, Universal ACP engines, ServerRunExecutor ACP + shiftwork-mcp unification, runner Git bundle push-back, in-place permission continuation, and >16 MB streaming Spill-Store) passed 92 backend unit tests across 42 suites, 34 PostgreSQL integration tests across 7 harness/runtime suites, and 17 runner tests with zero skips after addressing master review items B-01 through B-13. The reviewed V20 UI passed 117 Vitest tests and desktop/mobile Chrome fixtures. Live browser integration against Spring Boot, live ACP CLIs, and hosted Google Sign-In remain open."
     },
     {
       "title": "AI provider research",

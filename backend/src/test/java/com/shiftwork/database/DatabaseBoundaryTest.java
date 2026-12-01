@@ -35,7 +35,13 @@ class DatabaseBoundaryTest {
 		assertOnlyClassesUseRepository(AuditRepository.class, "com.shiftwork.audit.core.AuditService");
 		assertOnlyClassesUseRepository(DocumentRepository.class, "com.shiftwork.doc.DocumentService");
 		assertOnlyClassesUseRepository(TaskRepository.class, "com.shiftwork.task.TaskService");
+		assertOnlyClassesUseRepository(TaskTypeRepository.class, "com.shiftwork.task.TaskTypeService");
+		assertOnlyClassesUseRepository(TaskWorkProductRepository.class, "com.shiftwork.task.TaskWorkProductService");
+		assertOnlyClassesUseRepository(TaskReviewRepository.class, "com.shiftwork.task.TaskReviewService");
+		assertOnlyClassesUseRepository(TaskClarificationRepository.class, "com.shiftwork.task.TaskClarificationService");
+		assertOnlyClassesUseRepository(TaskWakeupRepository.class, "com.shiftwork.task.TaskWakeupService");
 		assertOnlyClassesUseRepository(TaskRunRepository.class, "com.shiftwork.run.RunService");
+		assertOnlyClassesUseRepository(RunSpillRepository.class, "com.shiftwork.run.RunSpillService");
 		assertOnlyClassesUseRepository(ChatRepository.class, "com.shiftwork.chat.ChatService");
 		assertOnlyClassesUseRepository(ToolGrantRepository.class, "com.shiftwork.tools.ToolGrantService");
 		assertOnlyClassesUseRepository(CostBudgetRepository.class, "com.shiftwork.governance.CostBudgetService");
@@ -45,6 +51,8 @@ class DatabaseBoundaryTest {
 		assertOnlyClassesUseRepository(UserRepository.class, CurrentUserService.class.getName());
 		assertOnlyClassesUseRepository(CompanyRepository.class,
 			"com.shiftwork.company.CompanyService", OwnerOnlyCompanyAuthorizer.class.getName());
+		assertOnlyClassesUseRepository(CompanyWorkspaceRepository.class,
+			"com.shiftwork.company.CompanyWorkspaceService");
 	}
 
 	@Test

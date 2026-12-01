@@ -567,13 +567,13 @@ class ShiftworkApplicationTests {
 			{"terminalStatus":"FAILED","failureKind":"RATE_LIMITED_WINDOW","retryAfterSec":120}
 			""", 200);
 		String archived = postJson(company + "/agents", owner, """
-			{"name":"Archived","jobTitle":"Writer","heartbeat":{"enabled":true}}
+			{"name":"Archived","jobTitle":"Writer","heartbeat":{"enabled":false}}
 			""", 201).get("id").asString();
-		mvc.perform(patch(company + "/agents/" + archived).header("Authorization", owner)
-				.contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ARCHIVED\"}")).andExpect(status().isOk());
 		String archivedTask = postJson(tasks, owner, json.writeValueAsString(java.util.Map.of(
 			"title", "Archived work", "dueAt", "2020-01-01T00:00:00Z", "assignedAgentId", archived)),
 			201).get("id").asString();
+		mvc.perform(patch(company + "/agents/" + archived).header("Authorization", owner)
+				.contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ARCHIVED\",\"heartbeat\":{\"enabled\":true}}")).andExpect(status().isOk());
 		assertEquals("AGENT_NOT_ACTIVE", postJson(tasks + "/" + archivedTask + "/start", owner, "{}", 409)
 			.get("code").asString());
 		try (var jdbc = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());

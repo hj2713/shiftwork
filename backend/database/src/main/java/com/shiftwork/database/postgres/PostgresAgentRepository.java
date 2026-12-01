@@ -70,13 +70,13 @@ class PostgresAgentRepository implements AgentRepository {
 			update shiftwork_agent.agents set name=?,job_title=?,role_type=?,bio=?,status=?,is_lead=?,
 			 avatar_character_version=?,avatar_palette_id=?,preferred_provider=?,preferred_auth_kind=?,
 			 override_connection_id=?,use_responsible_user_default=?,runner_id=?,model_id=?,thinking_effort=?,
-			 timeout_sec=?,grace_sec=?,permissions_json=cast(? as jsonb),web_search_enabled=?,
+			 timeout_sec=?,grace_sec=?,permissions_json=cast(? as jsonb),web_search_enabled=?,engine_id=?,
 			 reports_to_agent_id=case when ? then cast(? as uuid) else reports_to_agent_id end,updated_at=now()
 			 where id=? and company_id=?
 			""", s.name(),s.jobTitle(),s.roleType().name(),s.description(),s.status().name(),s.roleType()==AgentSettings.Role.LEAD,
 			s.characterVersion(),s.paletteId(),s.provider().name(),s.preferredAuthKind()==null ? null : s.preferredAuthKind().name(),
 			s.connectionOverrideId(),s.useResponsibleUserDefault(),s.runnerId(),s.modelId(),s.thinkingEffort().name(),
-			s.timeoutSec(),s.graceSec(),json.writeValueAsString(s.permissions()),s.permissions().canWebSearch(),
+			s.timeoutSec(),s.graceSec(),json.writeValueAsString(s.permissions()),s.permissions().canWebSearch(),s.engineId(),
 			updateManager,reportsToAgentId,id,company);
 		var h = s.heartbeat();
 		db.execute("""
@@ -205,7 +205,8 @@ class PostgresAgentRepository implements AgentRepository {
 			r.get("avatar_palette_id",String.class),r.get("preferred_provider",ProviderKind.class),r.get("preferred_auth_kind",ConnectionAuthKind.class),
 			r.get("override_connection_id",UUID.class),r.get("use_responsible_user_default",boolean.class),r.get("runner_id",UUID.class),
 			r.get("model_id",String.class),r.get("thinking_effort",ThinkingEffort.class),r.get("timeout_sec",int.class),r.get("grace_sec",int.class),
-			json.readValue(r.get("permissions_json",org.jooq.JSONB.class).data(),AgentSettings.Permissions.class),h);
+			json.readValue(r.get("permissions_json",org.jooq.JSONB.class).data(),AgentSettings.Permissions.class),h,
+			r.get("engine_id",String.class));
 		return new AgentProfile(r.get("id",UUID.class),r.get("company_id",UUID.class),r.get("responsible_user_id",UUID.class),
 			r.get("owner_label",String.class),r.get("reports_to_agent_id",UUID.class),r.get("reports_to_agent_name",String.class),
 			s,r.get("created_at",Instant.class),r.get("updated_at",Instant.class));

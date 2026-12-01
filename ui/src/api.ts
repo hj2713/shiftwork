@@ -1,9 +1,13 @@
-import type { Company, Profile, ProjectType, WorkStyle } from './types'
+import type { Company, CompanyWorkspaceInfo, Profile, ProjectType, WorkStyle } from './types'
 import { readEventStream, type ServerEvent } from './eventStream'
 import type {
-  Agent, AgentCostSummary, AgentInstructionFile, AgentOverviewSummary, AiConnection, ApprovalRequest, AuditEvent, BudgetPolicy, CostWindow, DocumentRevision,
-  CompanyDocument, ConnectionAuthKind, ConnectionCapabilities, ConnectionHealth, DocumentSummary, EffectiveConnectionResolution, LocalChatGptAttempt, LocalRunner,
-  LocalSubscriptionAttempt, LocalSubscriptionProvider, PairingCodeResponse, ProviderKind, RunStatus, TaskDetail, TaskRun, TaskStatus, TaskSummary,
+  RuntimeEngineDescriptor, RunSpillPage, Agent, AgentCostSummary, AgentInstructionFile, AgentOverviewSummary, AiConnection, ApprovalRequest, AuditEvent, BudgetPolicy, CostWindow, DocumentRevision,
+  CompanyDocument, CompanyMember, ConnectionAuthKind, ConnectionCapabilities, ConnectionHealth, DocumentSummary, EffectiveConnectionResolution, LocalChatGptAttempt, LocalRunner,
+  LocalSubscriptionAttempt, LocalSubscriptionProvider, PairingCodeResponse, ProviderKind, RunStatus, TaskActivityCategory, TaskActivityPage, TaskAssigneeType,
+  TaskBlackboardFilter, TaskBlackboardPage, TaskClarification, TaskContractRevision, TaskDetail, TaskFieldSchema, TaskLabel, TaskMentionWakeupOutcome, TaskMissingField,
+  TaskParticipant, TaskParticipantActorType, TaskParticipantRole, TaskPendingReviewer, TaskQueryFilters, TaskRadarCounts, TaskRelation, TaskRelationType,
+  TaskReviewDecision, TaskReviewOutcome, TaskReviewPolicy, TaskRun, TaskStatus, TaskSummary, TaskTriageSuggestion, TaskType, TaskWakeupStatus, TaskWorkProduct,
+  TaskWorkProductProvider, TaskWorkProductStatus, TaskWorkProductType,
   AgentToolGrant, AgentTraceSpan, CancelChatRunsResponse, ChatMessage, ChatStreamEvent, ChatThreadDetail, ChatThreadKind, ChatThreadSummary, ChatTriggeredRun, RunLogEntry,
   AgentMemoryEntry, AgentSecretSummary, CompanyPauseState, InstructionRevision, TaskPriority, ToolConnectionSummary,
 } from './types'
@@ -11,7 +15,15 @@ import type {
 export class ApiError extends Error {
   readonly status: number
   readonly details?: string
-  readonly data?: { code?: string; activeRunId?: string }
+  readonly data?: {
+    code?: string
+    activeRunId?: string
+    currentVersion?: number
+    blockingTaskKeys?: string[]
+    missingFields?: TaskMissingField[]
+    pendingReviewers?: TaskPendingReviewer[]
+    reviewPolicy?: TaskReviewPolicy
+  }
 
   constructor(status: number, message: string, details?: string, data?: ApiError['data']) {
     super(message)
@@ -20,6 +32,51 @@ export class ApiError extends Error {
     this.details = details
     this.data = data
   }
+}
+
+function parseMissingFields(raw: unknown): TaskMissingField[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const items: TaskMissingField[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const obj = entry as Record<string, unknown>
+    const fieldKey = typeof obj.fieldKey === 'string'
+      ? obj.fieldKey
+      : (typeof obj.key === 'string' ? obj.key : '')
+    const label = typeof obj.label === 'string' ? obj.label : fieldKey
+    if (!fieldKey && !label) continue
+    items.push({
+      fieldKey: fieldKey || label,
+      ...(typeof obj.key === 'string' ? { key: obj.key } : {}),
+      label,
+      fieldSource: obj.fieldSource === 'CUSTOM' ? 'CUSTOM' : obj.fieldSource === 'CORE' ? 'CORE' : undefined,
+      fieldType: typeof obj.fieldType === 'string' ? obj.fieldType as TaskMissingField['fieldType'] : undefined,
+      options: Array.isArray(obj.options) ? obj.options.filter((v): v is string => typeof v === 'string') : undefined,
+      reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+      requiredAt: typeof obj.requiredAt === 'string' ? obj.requiredAt as TaskMissingField['requiredAt'] : undefined,
+    })
+  }
+  return items.length > 0 ? items : undefined
+}
+
+function parsePendingReviewers(raw: unknown): TaskPendingReviewer[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const items: TaskPendingReviewer[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const obj = entry as Record<string, unknown>
+    const name = typeof obj.name === 'string' ? obj.name : (typeof obj.displayName === 'string' ? obj.displayName : 'Reviewer')
+    const reviewerType = obj.reviewerType === 'AGENT' ? 'AGENT' : 'USER'
+    items.push({
+      reviewerType,
+      reviewerUserId: typeof obj.reviewerUserId === 'string' ? obj.reviewerUserId : null,
+      reviewerAgentId: typeof obj.reviewerAgentId === 'string' ? obj.reviewerAgentId : null,
+      name,
+      status: typeof obj.status === 'string' ? obj.status : null,
+      reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    })
+  }
+  return items.length > 0 ? items : undefined
 }
 
 async function readErrorDetails(response: Response): Promise<{
@@ -31,16 +88,50 @@ async function readErrorDetails(response: Response): Promise<{
     if (!/\bapplication\/(?:[\w.-]+\+)?json\b/.test(contentType)) return {}
     const body = await response.json() as {
       message?: unknown; detail?: unknown; error?: unknown; code?: unknown
-      details?: { activeRunId?: unknown }
+      currentVersion?: unknown; blockingTaskKeys?: unknown; missingFields?: unknown; pendingReviewers?: unknown; reviewPolicy?: unknown
+      details?: {
+        activeRunId?: unknown; currentVersion?: unknown; blockingTaskKeys?: unknown
+        missingFields?: unknown; pendingReviewers?: unknown; reviewPolicy?: unknown
+      }
     }
-    const message = [body.detail, body.message, body.error].find(
+    const nestedError = body.error && typeof body.error === 'object'
+      ? body.error as {
+        message?: unknown; detail?: unknown; code?: unknown
+        currentVersion?: unknown; blockingTaskKeys?: unknown; missingFields?: unknown; pendingReviewers?: unknown; reviewPolicy?: unknown
+        details?: {
+          activeRunId?: unknown; currentVersion?: unknown; blockingTaskKeys?: unknown
+          missingFields?: unknown; pendingReviewers?: unknown; reviewPolicy?: unknown
+        }
+      }
+      : undefined
+    const root = nestedError ?? body
+    const message = [body.detail, root.detail, root.message, body.message, typeof body.error === 'string' ? body.error : undefined].find(
       (value): value is string => typeof value === 'string' && Boolean(value.trim()),
     )
+    const rawCurrentVersion = root.details?.currentVersion ?? root.currentVersion ?? body.details?.currentVersion ?? body.currentVersion
+    const rawBlocking = root.details?.blockingTaskKeys ?? root.blockingTaskKeys ?? body.details?.blockingTaskKeys ?? body.blockingTaskKeys
+    const blockingTaskKeys = Array.isArray(rawBlocking)
+      ? rawBlocking.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+      : undefined
+    const missingFields = parseMissingFields(
+      root.details?.missingFields ?? root.missingFields ?? body.details?.missingFields ?? body.missingFields,
+    )
+    const pendingReviewers = parsePendingReviewers(
+      root.details?.pendingReviewers ?? root.pendingReviewers ?? body.details?.pendingReviewers ?? body.pendingReviewers,
+    )
+    const rawPolicy = root.details?.reviewPolicy ?? root.reviewPolicy ?? body.details?.reviewPolicy ?? body.reviewPolicy
     return {
       message: message?.trim(),
       data: {
-        code: typeof body.code === 'string' ? body.code : undefined,
-        activeRunId: typeof body.details?.activeRunId === 'string' ? body.details.activeRunId : undefined,
+        code: typeof root.code === 'string' ? root.code : (typeof body.code === 'string' ? body.code : undefined),
+        activeRunId: typeof root.details?.activeRunId === 'string'
+          ? root.details.activeRunId
+          : (typeof body.details?.activeRunId === 'string' ? body.details.activeRunId : undefined),
+        currentVersion: typeof rawCurrentVersion === 'number' && Number.isFinite(rawCurrentVersion) ? rawCurrentVersion : undefined,
+        ...(blockingTaskKeys?.length ? { blockingTaskKeys } : {}),
+        ...(missingFields ? { missingFields } : {}),
+        ...(pendingReviewers ? { pendingReviewers } : {}),
+        ...(typeof rawPolicy === 'string' ? { reviewPolicy: rawPolicy as TaskReviewPolicy } : {}),
       },
     }
   } catch {
@@ -111,6 +202,10 @@ export function fetchCompany(accessToken: string, companyId: string, signal?: Ab
   })
 }
 
+export function fetchCompanyWorkspace(accessToken: string, companyId: string, signal?: AbortSignal) {
+  return read<CompanyWorkspaceInfo>(companyApi(companyId, 'workspace'), accessToken, 'Could not load the Git workspace', signal)
+}
+
 export function createCompany(
   accessToken: string,
   input: { name: string; goal: string | null },
@@ -138,7 +233,7 @@ export function updateCompany(
 
 export type AgentChanges = Partial<Pick<Agent,
   'name' | 'jobTitle' | 'roleType' | 'description' | 'provider' | 'preferredAuthKind' |
-  'connectionOverrideId' | 'useResponsibleUserDefault' | 'runnerId' | 'modelId' |
+  'connectionOverrideId' | 'useResponsibleUserDefault' | 'runnerId' | 'modelId' | 'engineId' |
   'thinkingEffort' | 'timeoutSec' | 'graceSec' | 'permissions' | 'heartbeat' |
   'status' | 'reportsToAgentId'
 >> & { webSearchEnabled?: boolean }
@@ -167,11 +262,21 @@ type ConnectionVerification = {
 }
 type TaskInput = Pick<TaskSummary, 'title'> & Partial<Pick<TaskSummary, 'priority' | 'assignedAgentId'>> & {
   description?: string | null
+  acceptanceCriteria?: string | null
+  assigneeType?: TaskAssigneeType
+  assigneeUserId?: string | null
   overrideConnectionId?: string | null
   dueAt?: string | null
   linkedDocIds?: string[]
+  labelIds?: string[]
+  parentTaskId?: string | null
+  status?: TaskStatus
+  taskTypeId?: string | null
+  taskTypeKey?: string | null
+  customFields?: Record<string, unknown> | null
+  reviewPolicy?: TaskReviewPolicy | null
 }
-type TaskChanges = Partial<TaskInput> & { status?: TaskStatus }
+type TaskChanges = Partial<TaskInput> & { status?: TaskStatus; expectedVersion?: number }
 type StartInput = { agentId?: string; overrideConnectionId?: string; allowManualFallback?: boolean }
 
 function companyApi(companyId: string, resource: string, id?: string) {
@@ -179,10 +284,10 @@ function companyApi(companyId: string, resource: string, id?: string) {
   return id === undefined ? path : `${path}/${encodeURIComponent(id)}`
 }
 
-function queryString(query: Record<string, string | number | undefined>) {
+function queryString(query: Record<string, string | number | boolean | undefined>) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined && value !== '') params.set(key, String(value))
+    if (value !== undefined && value !== '' && value !== false) params.set(key, String(value))
   }
   return params.size ? `?${params}` : ''
 }
@@ -228,10 +333,17 @@ export function fetchChatMessages(token: string, companyId: string, threadId: st
     queryString({ afterSeq, limit: chatMessagePageSize }), token, 'Could not load messages', signal)
 }
 
+export function fetchChatMessageReplies(token: string, companyId: string, threadId: string, messageId: string,
+  afterSeq?: number, signal?: AbortSignal) {
+  return read<{ parent: ChatMessage; replies: ChatMessage[]; totalReplies: number; hasMore: boolean; nextAfterSeq: number | null }>(
+    `${companyApi(companyId, 'chat/threads', threadId)}/messages/${encodeURIComponent(messageId)}/replies` +
+    queryString({ afterSeq, limit: chatMessagePageSize }), token, 'Could not load replies', signal)
+}
+
 export function sendChatMessage(token: string, companyId: string, threadId: string, input: {
-  body: string; targetAgentIds?: string[]; replyToMessageId?: string
+  body: string; targetAgentIds?: string[]; targetUserIds?: string[]; replyToMessageId?: string; clientRequestId?: string
 }) {
-  return write<{ userMessage: ChatMessage; triggeredRuns: ChatTriggeredRun[] }>(
+  return write<{ userMessage: ChatMessage; triggeredRuns: ChatTriggeredRun[]; wakeupOutcomes?: TaskMentionWakeupOutcome[] }>(
     `${companyApi(companyId, 'chat/threads', threadId)}/messages`, token, 'Could not send the message', 'POST', input)
 }
 
@@ -240,15 +352,27 @@ export function cancelChatRuns(token: string, companyId: string, threadId: strin
     token, 'Could not stop agent runs', 'POST', input)
 }
 
-export async function streamChatThread(token: string, companyId: string, threadId: string, afterSeq: number, handlers: {
+type DiscussionStreamHandlers = {
   lastEventId?: string
   onOpen: () => void
   onEvent: (event: ChatStreamEvent) => void
-}, signal: AbortSignal) {
+}
+
+export function streamChatThread(token: string, companyId: string, threadId: string, afterSeq: number,
+  handlers: DiscussionStreamHandlers, signal: AbortSignal) {
+  return streamDiscussion(token, `${companyApi(companyId, 'chat/threads', threadId)}/stream`, afterSeq, handlers, signal)
+}
+
+export function streamTaskBlackboard(token: string, companyId: string, taskId: string, afterSeq: number,
+  handlers: DiscussionStreamHandlers, signal: AbortSignal) {
+  return streamDiscussion(token, `${companyApi(companyId, 'tasks', taskId)}/stream`, afterSeq, handlers, signal)
+}
+
+async function streamDiscussion(token: string, path: string, afterSeq: number, handlers: DiscussionStreamHandlers, signal: AbortSignal) {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' }
   if (handlers.lastEventId) headers['Last-Event-ID'] = handlers.lastEventId
   const query = handlers.lastEventId ? '' : queryString({ afterSeq })
-  const response = await fetch(`${companyApi(companyId, 'chat/threads', threadId)}/stream${query}`,
+  const response = await fetch(`${path}${query}`,
     { headers, cache: 'no-store', signal })
   if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
     await response.body?.cancel()
@@ -275,6 +399,7 @@ function parseChatEvent({ name, data, id }: ServerEvent): ChatStreamEvent | unde
     return
   }
   if (name === 'chat.heartbeat' && typeof payload.timestamp === 'string') return { type: name, timestamp: payload.timestamp }
+  if (name === 'task.activity' || name === 'task.clarification') return { type: name, payload, id }
   if (typeof payload.runId !== 'string' || typeof payload.agentId !== 'string' || typeof payload.agentName !== 'string') return
   switch (name) {
     case 'chat.run.started':
@@ -285,6 +410,11 @@ function parseChatEvent({ name, data, id }: ServerEvent): ChatStreamEvent | unde
       break
     case 'chat.run.token':
       if (typeof payload.text === 'string' && Number.isSafeInteger(payload.sequence)) return { ...payload, type: name } as ChatStreamEvent
+      break
+    case 'chat.run.part':
+      if (typeof payload.partId === 'string' && Number.isSafeInteger(payload.order)
+        && ['STREAMING', 'COMPLETE', 'FAILED'].includes(String(payload.state))
+        && payload.part && typeof payload.part === 'object') return { ...payload, type: name } as ChatStreamEvent
       break
     case 'chat.run.tool':
       if (payload.toolKind === 'GMAIL_READONLY' && typeof payload.allowed === 'boolean') return { ...payload, type: name } as ChatStreamEvent
@@ -503,7 +633,11 @@ export function deleteRunner(token: string, runnerId: string) {
   return write<void>(`/api/runners/${encodeURIComponent(runnerId)}`, token, 'Could not unpair runner', 'DELETE')
 }
 
-export function fetchTasks(token: string, companyId: string, query: { status?: TaskStatus; agentId?: string } = {}, signal?: AbortSignal) {
+export function fetchCompanyMembers(token: string, companyId: string, signal?: AbortSignal) {
+  return read<CompanyMember[]>(companyApi(companyId, 'members'), token, 'Could not load company members', signal)
+}
+
+export function fetchTasks(token: string, companyId: string, query: TaskQueryFilters = {}, signal?: AbortSignal) {
   return read<TaskSummary[]>(`${companyApi(companyId, 'tasks')}${queryString(query)}`, token, 'Could not load tasks', signal)
 }
 
@@ -519,12 +653,345 @@ export function updateTask(token: string, companyId: string, taskId: string, inp
   return write<TaskDetail>(companyApi(companyId, 'tasks', taskId), token, 'Could not save task', 'PATCH', input)
 }
 
+export function markTaskRead(token: string, companyId: string, taskId: string, unread = false) {
+  return write<void>(`${companyApi(companyId, 'tasks', taskId)}/read`, token,
+    unread ? 'Could not mark task unread' : 'Could not mark task read',
+    unread ? 'DELETE' : 'POST', unread ? undefined : {})
+}
+
+export function addTaskParticipant(token: string, companyId: string, taskId: string, input: {
+  participantType: TaskParticipantActorType
+  userId?: string
+  agentId?: string
+  role: TaskParticipantRole
+}) {
+  return write<TaskParticipant>(`${companyApi(companyId, 'tasks', taskId)}/participants`, token,
+    'Could not add participant', 'POST', input)
+}
+
+export function removeTaskParticipant(token: string, companyId: string, taskId: string, participantId: string) {
+  return write<void>(`${companyApi(companyId, 'tasks', taskId)}/participants/${encodeURIComponent(participantId)}`,
+    token, 'Could not remove participant', 'DELETE')
+}
+
+export function fetchTaskActivity(token: string, companyId: string, taskId: string, query: {
+  category?: TaskActivityCategory
+  beforeSeq?: number
+  limit?: number
+} = {}, signal?: AbortSignal) {
+  return read<TaskActivityPage>(`${companyApi(companyId, 'tasks', taskId)}/activity${queryString(query)}`,
+    token, 'Could not load task activity', signal)
+}
+
+export function fetchTaskContractRevisions(token: string, companyId: string, taskId: string, signal?: AbortSignal) {
+  return read<TaskContractRevision[]>(`${companyApi(companyId, 'tasks', taskId)}/contract-revisions`,
+    token, 'Could not load contract history', signal)
+}
+
+export function fetchTaskLabels(token: string, companyId: string, signal?: AbortSignal) {
+  return read<TaskLabel[]>(companyApi(companyId, 'task-labels'), token, 'Could not load labels', signal)
+}
+
+export function createTaskLabel(token: string, companyId: string, input: { name: string; color: string }) {
+  return write<TaskLabel>(companyApi(companyId, 'task-labels'), token, 'Could not create label', 'POST', input)
+}
+
+export function deleteTaskLabel(token: string, companyId: string, labelId: string) {
+  return write<void>(companyApi(companyId, 'task-labels', labelId), token, 'Could not delete label', 'DELETE')
+}
+
+export function fetchTaskBlackboard(token: string, companyId: string, taskId: string, query: {
+  filter?: TaskBlackboardFilter
+  beforeCursor?: string
+  beforeSeq?: number
+  limit?: number
+} = {}, signal?: AbortSignal) {
+  const apiFilter = query.filter === 'HISTORY' ? 'ACTIVITY' : query.filter
+  return read<TaskBlackboardPage>(
+    `${companyApi(companyId, 'tasks', taskId)}/timeline${queryString({ ...query, filter: apiFilter })}`,
+    token, 'Could not load task timeline', signal)
+}
+
+export function fetchTaskThread(token: string, companyId: string, taskId: string, signal?: AbortSignal) {
+  return read<ChatThreadSummary>(`${companyApi(companyId, 'tasks', taskId)}/thread`,
+    token, 'Could not open task thread', signal)
+}
+
+export function postTaskComment(token: string, companyId: string, taskId: string, input: {
+  body: string
+  mentionAgentIds?: string[]
+  mentionUserIds?: string[]
+  replyToMessageId?: string
+  clientRequestId?: string
+}) {
+  return write<{
+    threadId: string
+    message: ChatMessage
+    mentionedAgentIds?: string[]
+    mentionedUserIds?: string[]
+    wakeups?: TaskMentionWakeupOutcome[]
+    deduplicated?: boolean
+  }>(`${companyApi(companyId, 'tasks', taskId)}/comments`, token, 'Could not post task comment', 'POST', input)
+}
+
+export function fetchTaskClarifications(token: string, companyId: string, taskId: string, signal?: AbortSignal) {
+  return read<TaskClarification[]>(`${companyApi(companyId, 'tasks', taskId)}/clarifications`,
+    token, 'Could not load clarifications', signal)
+}
+
+export async function answerTaskClarification(token: string, companyId: string, taskId: string, clarificationId: string, input: {
+  selectedOption?: string; answerText?: string
+}): Promise<TaskClarification> {
+  const result = await write<TaskClarification | { clarification: TaskClarification; delivery?: { deliveryMode?: TaskClarification['deliveryMode']; runId?: string | null }; triggeredRunId?: string | null }>(
+    `${companyApi(companyId, 'tasks', taskId)}/clarifications/${encodeURIComponent(clarificationId)}/answer`,
+    token, 'Could not submit clarification answer', 'POST', input)
+  if (result && typeof result === 'object' && 'clarification' in result && result.clarification) {
+    return {
+      ...result.clarification,
+      deliveryMode: result.clarification.deliveryMode ?? result.delivery?.deliveryMode ?? null,
+      resumedRunId: result.clarification.resumedRunId ?? result.delivery?.runId ?? result.triggeredRunId ?? null,
+    }
+  }
+  return result as TaskClarification
+}
+
+export function dismissTaskClarification(token: string, companyId: string, taskId: string, clarificationId: string) {
+  return write<TaskClarification>(
+    `${companyApi(companyId, 'tasks', taskId)}/clarifications/${encodeURIComponent(clarificationId)}/dismiss`,
+    token, 'Could not dismiss clarification', 'POST', {})
+}
+
+export async function wakeTaskNow(token: string, companyId: string, taskId: string) {
+  try {
+    const runOrWake = await write<TaskRun | { runId?: string; status?: RunStatus; wakeupStatus?: TaskWakeupStatus }>(
+      `${companyApi(companyId, 'tasks', taskId)}/wake`,
+      token, 'Could not wake agent', 'POST', {})
+    if (runOrWake && 'id' in runOrWake && typeof runOrWake.id === 'string') {
+      return { runId: runOrWake.id, status: runOrWake.status }
+    }
+    return runOrWake as { runId?: string; status?: RunStatus; wakeupStatus?: TaskWakeupStatus }
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      return write<{ runId?: string; status?: RunStatus; wakeupStatus?: TaskWakeupStatus }>(
+        `${companyApi(companyId, 'tasks', taskId)}/wake-now`,
+        token, 'Could not wake agent', 'POST', {})
+    }
+    throw error
+  }
+}
+
+export async function fetchTaskRadarCounts(token: string, companyId: string, signal?: AbortSignal): Promise<TaskRadarCounts> {
+  try {
+    return await read<TaskRadarCounts>(`${companyApi(companyId, 'tasks')}/radar`,
+      token, 'Could not load waiting-on counts', signal)
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      return read<TaskRadarCounts>(`${companyApi(companyId, 'tasks')}/radar-counts`,
+        token, 'Could not load waiting-on counts', signal)
+    }
+    throw error
+  }
+}
+
+export async function fetchTaskSubtasks(token: string, companyId: string, taskId: string, signal?: AbortSignal): Promise<TaskSummary[]> {
+  const list = await read<TaskSummary[]>(`${companyApi(companyId, 'tasks', taskId)}/subtasks`,
+    token, 'Could not load subtasks', signal)
+  return Array.isArray(list)
+    ? list.map((item) => ({
+      ...item,
+      issueKey: item.issueKey ?? item.taskKey ?? '',
+    }))
+    : []
+}
+
+type RawTaskRelation = Partial<TaskRelation> & {
+  sourceIssueKey?: string
+  sourceTitle?: string
+  sourceStatus?: TaskStatus
+  targetIssueKey?: string
+  targetTitle?: string
+  targetStatus?: TaskStatus
+}
+
+function normalizeTaskRelation(raw: RawTaskRelation): TaskRelation {
+  return {
+    id: String(raw.id ?? ''),
+    companyId: String(raw.companyId ?? ''),
+    sourceTaskId: String(raw.sourceTaskId ?? ''),
+    sourceTaskKey: String(raw.sourceTaskKey ?? raw.sourceIssueKey ?? ''),
+    sourceTaskTitle: String(raw.sourceTaskTitle ?? raw.sourceTitle ?? ''),
+    sourceTaskStatus: (raw.sourceTaskStatus ?? raw.sourceStatus ?? 'TODO') as TaskStatus,
+    targetTaskId: String(raw.targetTaskId ?? ''),
+    targetTaskKey: String(raw.targetTaskKey ?? raw.targetIssueKey ?? ''),
+    targetTaskTitle: String(raw.targetTaskTitle ?? raw.targetTitle ?? ''),
+    targetTaskStatus: (raw.targetTaskStatus ?? raw.targetStatus ?? 'TODO') as TaskStatus,
+    relationType: (raw.relationType ?? 'RELATES_TO') as TaskRelationType,
+    createdByType: raw.createdByType,
+    createdByLabel: raw.createdByLabel,
+    createdAt: String(raw.createdAt ?? ''),
+  }
+}
+
+export async function fetchTaskRelations(token: string, companyId: string, taskId: string, signal?: AbortSignal): Promise<TaskRelation[]> {
+  const list = await read<RawTaskRelation[]>(`${companyApi(companyId, 'tasks', taskId)}/relations`,
+    token, 'Could not load task dependencies', signal)
+  return Array.isArray(list) ? list.map(normalizeTaskRelation) : []
+}
+
+export async function createTaskRelation(token: string, companyId: string, taskId: string, input: {
+  sourceTaskId: string
+  targetTaskId: string
+  relationType: TaskRelationType
+  direction?: 'OUTGOING' | 'INCOMING'
+}): Promise<TaskRelation> {
+  const created = await write<RawTaskRelation>(`${companyApi(companyId, 'tasks', taskId)}/relations`,
+    token, 'Could not add task link', 'POST', input)
+  return normalizeTaskRelation(created)
+}
+
+export function deleteTaskRelation(token: string, companyId: string, taskId: string, relationId: string) {
+  return write<void>(`${companyApi(companyId, 'tasks', taskId)}/relations/${encodeURIComponent(relationId)}`,
+    token, 'Could not remove task link', 'DELETE')
+}
+
+export function fetchTaskTypes(token: string, companyId: string, signal?: AbortSignal) {
+  return read<TaskType[]>(companyApi(companyId, 'task-types'), token, 'Could not load task types', signal)
+}
+
+export type TaskTypeInput = {
+  key: string
+  name: string
+  description?: string | null
+  icon?: string | null
+  fieldSchema: TaskFieldSchema[]
+  reviewPolicy?: TaskReviewPolicy
+  isDefault?: boolean
+  archived?: boolean
+}
+
+export function createTaskType(token: string, companyId: string, input: TaskTypeInput) {
+  return write<TaskType>(companyApi(companyId, 'task-types'), token, 'Could not create task type', 'POST', input)
+}
+
+export function updateTaskType(token: string, companyId: string, taskTypeId: string, input: Partial<TaskTypeInput>) {
+  return write<TaskType>(companyApi(companyId, 'task-types', taskTypeId), token, 'Could not update task type', 'PATCH', input)
+}
+
+export function suggestTaskTriage(token: string, companyId: string, taskId: string) {
+  return write<TaskTriageSuggestion>(`${companyApi(companyId, 'tasks', taskId)}/triage-suggest`,
+    token, 'Could not draft task triage details', 'POST', {})
+}
+
+export function fetchTaskWorkProducts(token: string, companyId: string, taskId: string, signal?: AbortSignal) {
+  return read<TaskWorkProduct[]>(`${companyApi(companyId, 'tasks', taskId)}/work-products`,
+    token, 'Could not load deliverables and code links', signal)
+}
+
+export type TaskWorkProductInput = {
+  productType: TaskWorkProductType
+  provider?: TaskWorkProductProvider
+  title: string
+  url?: string | null
+  branchName?: string | null
+  commitSha?: string | null
+  status?: TaskWorkProductStatus
+  isPrimary?: boolean
+  runId?: string | null
+}
+
+export function createTaskWorkProduct(token: string, companyId: string, taskId: string, input: TaskWorkProductInput) {
+  return write<TaskWorkProduct>(`${companyApi(companyId, 'tasks', taskId)}/work-products`,
+    token, 'Could not attach deliverable', 'POST', input)
+}
+
+export function updateTaskWorkProduct(
+  token: string,
+  companyId: string,
+  taskId: string,
+  workProductId: string,
+  input: Partial<Pick<TaskWorkProduct, 'title' | 'url' | 'status' | 'isPrimary'>>,
+) {
+  return write<TaskWorkProduct>(`${companyApi(companyId, 'tasks', taskId)}/work-products/${encodeURIComponent(workProductId)}`,
+    token, 'Could not update deliverable', 'PATCH', input)
+}
+
+export async function fetchTaskReviews(token: string, companyId: string, taskId: string, signal?: AbortSignal): Promise<TaskReviewDecision[]> {
+  try {
+    return await read<TaskReviewDecision[]>(`${companyApi(companyId, 'tasks', taskId)}/reviews`,
+      token, 'Could not load review decisions', signal)
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      return read<TaskReviewDecision[]>(`${companyApi(companyId, 'tasks', taskId)}/review-decisions`,
+        token, 'Could not load review decisions', signal)
+    }
+    throw error
+  }
+}
+
+export async function submitTaskReview(
+  token: string,
+  companyId: string,
+  taskId: string,
+  input: { outcome: TaskReviewOutcome; note?: string | null; runId?: string | null },
+): Promise<{ decision?: TaskReviewDecision; task?: TaskDetail } & Partial<TaskReviewDecision>> {
+  try {
+    return await write<{ decision?: TaskReviewDecision; task?: TaskDetail } & Partial<TaskReviewDecision>>(
+      `${companyApi(companyId, 'tasks', taskId)}/reviews`,
+      token, 'Could not submit review decision', 'POST', input)
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      return write<{ decision?: TaskReviewDecision; task?: TaskDetail } & Partial<TaskReviewDecision>>(
+        `${companyApi(companyId, 'tasks', taskId)}/review-decisions`,
+        token, 'Could not submit review decision', 'POST', input)
+    }
+    throw error
+  }
+}
+
 export function startTaskRun(token: string, companyId: string, taskId: string, input: StartInput = {}) {
   return write<TaskRun>(`${companyApi(companyId, 'tasks', taskId)}/runs`, token, 'Could not start run', 'POST', input)
 }
 
 export function fetchRun(token: string, companyId: string, runId: string, signal?: AbortSignal) {
   return read<TaskRun>(companyApi(companyId, 'runs', runId), token, 'Could not load run', signal)
+}
+
+export function fetchRuntimeEngines(token: string, companyId: string, signal?: AbortSignal) {
+  return read<RuntimeEngineDescriptor[]>(`${companyApi(companyId, 'runtime')}/engines`, token, 'Could not load runtime engines', signal)
+}
+
+export async function fetchRunSpillPage(token: string, companyId: string, runId: string, spillId: string,
+  query: { cursor?: string; grep?: string; limit?: number; byteOffset?: number; maxBytes?: number }, signal?: AbortSignal) {
+  const url = `${companyApi(companyId, 'runs', runId)}/spills/${encodeURIComponent(spillId)}`
+  const response = await request(url + queryString(query), token, { fallbackError: 'Could not load log', signal })
+  const reader = response.body?.getReader()
+  if (!reader) throw new ApiError(502, 'The log response was empty.')
+  const decoder = new TextDecoder()
+  let size = 0
+  let json = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > 512 * 1024) {
+        await reader.cancel().catch(() => {})
+        throw new ApiError(413, 'This log search returned too much text. Narrow your search or browse by page.')
+      }
+      json += decoder.decode(value, { stream: true })
+    }
+    return JSON.parse(json + decoder.decode()) as RunSpillPage
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export function updateWorkspaceConcurrency(token: string, companyId: string, maxConcurrentRuns: number) {
+  return write<CompanyWorkspaceInfo>(companyApi(companyId, 'workspace'), token, 'Could not save run limit', 'PATCH', { maxConcurrentRuns })
+}
+
+export function pruneCompanyWorkspace(token: string, companyId: string) {
+  return write<{ prunedCount: number }>(`${companyApi(companyId, 'workspace')}/prune`, token, 'Could not clean up stale worktrees', 'POST', {})
 }
 
 export function cancelRun(token: string, companyId: string, runId: string) {
@@ -569,12 +1036,15 @@ export function upsertAgentBudget(token: string, agentId: string, input: Pick<Bu
   return write<BudgetPolicy>(`/api/agents/${encodeURIComponent(agentId)}/budgets`, token, 'Could not save the agent budget', 'PUT', input)
 }
 
-export function fetchApprovals(token: string, companyId: string, signal?: AbortSignal) {
-  return read<ApprovalRequest[]>(`${companyApi(companyId, 'approvals')}?status=PENDING`, token, 'Could not load approvals', signal)
+export function fetchApprovals(token: string, companyId: string, signal?: AbortSignal, options: {
+  agentId?: string; status?: ApprovalRequest['status']
+} = {}) {
+  const query = queryString({ status: options.status ?? 'PENDING', agentId: options.agentId })
+  return read<ApprovalRequest[]>(`${companyApi(companyId, 'approvals')}${query}`, token, 'Could not load approvals', signal)
 }
 
-export function decideApproval(token: string, approvalId: string, decision: 'APPROVED' | 'REJECTED') {
-  return write<void>(`/api/approvals/${encodeURIComponent(approvalId)}/decide`, token, 'Could not record the decision', 'POST', { decision })
+export function decideApproval(token: string, approvalId: string, decision: 'APPROVED' | 'REJECTED', selectedOptionId?: string) {
+  return write<{ approvedTaskId?: string | null } | void>(`/api/approvals/${encodeURIComponent(approvalId)}/decide`, token, 'Could not record the decision', 'POST', { decision, selectedOptionId })
 }
 
 export function fetchCompanyPause(token: string, companyId: string, signal?: AbortSignal) {

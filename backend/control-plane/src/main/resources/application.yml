@@ -50,3 +50,9 @@ shiftwork:
     redirect-uri: ${SHIFTWORK_OPENAI_SIWC_REDIRECT_URI:}
     responses-url: ${SHIFTWORK_OPENAI_RESPONSES_URL:https://api.openai.com/v1/responses}
     models-url: ${SHIFTWORK_OPENAI_MODELS_URL:https://api.openai.com/v1/models}
+  public-api-url: ${SHIFTWORK_PUBLIC_API_URL:http://127.0.0.1:${SERVER_PORT:8080}}
+  acp:
+    server-enabled: ${SHIFTWORK_ACP_SERVER_ENABLED:true}
+    command-override: ${SHIFTWORK_ACP_COMMAND_OVERRIDE:}
+    mcp-command: ${SHIFTWORK_MCP_COMMAND:node}
+    mcp-script-path: ${SHIFTWORK_MCP_SCRIPT_PATH:../runner/src/shiftwork-mcp.mjs}

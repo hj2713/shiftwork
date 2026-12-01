@@ -12,8 +12,10 @@ import com.shiftwork.database.repository.AgentRepository;
 import com.shiftwork.domain.*;
 import com.shiftwork.domain.AgentProfile.Instruction;
 import com.shiftwork.domain.AgentProfile.InstructionRevision;
+import com.shiftwork.task.TaskClarificationService;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,20 +28,28 @@ public class AgentService {
 	private final AgentAuthorizationPolicy authPolicy;
 	private final AgentSettingsInput inputs;
 	private final AuditService audit;
+	private final ObjectProvider<TaskClarificationService> clarificationServiceProvider;
 
 	@Autowired
 	AgentService(AgentRepository agents, CompanyService companies, AgentAuthorizationPolicy authPolicy,
-		AgentSettingsInput inputs, AuditService audit) {
+		AgentSettingsInput inputs, AuditService audit,
+		ObjectProvider<TaskClarificationService> clarificationServiceProvider) {
 		this.agents = agents;
 		this.companies = companies;
 		this.authPolicy = authPolicy;
 		this.inputs = inputs;
 		this.audit = audit;
+		this.clarificationServiceProvider = clarificationServiceProvider;
+	}
+
+	AgentService(AgentRepository agents, CompanyService companies, AgentAuthorizationPolicy authPolicy,
+		AgentSettingsInput inputs, AuditService audit) {
+		this(agents, companies, authPolicy, inputs, audit, null);
 	}
 
 	AgentService(AgentRepository agents, CompanyService companies, ConnectionService connections,
 		AgentSettingsInput inputs, AuditService audit) {
-		this(agents, companies, new DefaultAgentAuthorizationPolicy(connections), inputs, audit);
+		this(agents, companies, new DefaultAgentAuthorizationPolicy(connections), inputs, audit, null);
 	}
 
 	public AgentProfile get(AuthenticatedUser user, UUID company, UUID id) {
@@ -52,6 +62,11 @@ public class AgentService {
 		return find(company, id, false);
 	}
 
+	/** Acquires a row-level lock on the company-scoped agent inside an active transaction. */
+	public AgentProfile lockRuntimeAgent(UUID company, UUID id) {
+		return find(company, id, true);
+	}
+
 	public UUID companyForAgent(UUID agentId) {
 		return agents.companyForAgent(agentId);
 	}
@@ -60,9 +75,22 @@ public class AgentService {
 		return agents.find(company, id, lock).orElseThrow(ApiException::notFound);
 	}
 
-	List<AgentProfile> list(AuthenticatedUser user, UUID company, AgentStatus status) {
+	public List<AgentProfile> list(AuthenticatedUser user, UUID company, AgentStatus status) {
 		companies.requireOwner(user, company);
 		return agents.list(company, status);
+	}
+
+	public List<AgentProfile> runtimeList(UUID company, AgentStatus status) {
+		return agents.list(company, status);
+	}
+
+	private void validateAllowedAssignees(UUID company, AgentSettings settings) {
+		for (UUID targetId : settings.permissions().allowedAssigneeAgentIds()) {
+			if (targetId == null || !agents.existsInCompany(company, targetId)) {
+				throw ApiException.invalid("INVALID_ASSIGNEE_SCOPE",
+					"allowedAssigneeAgentIds entries must belong to the same company");
+			}
+		}
 	}
 
 	@Transactional
@@ -78,6 +106,7 @@ public class AgentService {
 		var settings = inputs.apply(AgentSettings.defaults("Agent", "Agent"), changes);
 		UUID owner = companies.requireOwner(user, company);
 		authPolicy.validateSettingsBindings(owner, company, settings);
+		validateAllowedAssignees(company, settings);
 		UUID managerId = parseManagerId(managerNode);
 		if (managerId != null) {
 			agents.lockCompanyHierarchy(company);
@@ -107,11 +136,20 @@ public class AgentService {
 		var current = find(company, id, true);
 		var settings = inputs.apply(current.settings(), patch);
 		authPolicy.validateSettingsBindings(current.responsibleUserId(), company, settings);
+		validateAllowedAssignees(company, settings);
 		var saved = agents.update(company, id, settings, managerId, updateManager);
 		String event = AuditAction.AGENT_UPDATED;
 		if (settings.status() != current.settings().status()) {
 			if (settings.status() == AgentStatus.PAUSED) event = AuditAction.AGENT_PAUSED;
 			if (settings.status() == AgentStatus.ACTIVE) event = AuditAction.AGENT_RESUMED;
+			if (settings.status() == AgentStatus.PAUSED || settings.status() == AgentStatus.ARCHIVED) {
+				TaskClarificationService clarService = clarificationServiceProvider == null
+					? null : clarificationServiceProvider.getIfAvailable();
+				if (clarService != null) {
+					clarService.escalateForUnavailableAgent(company, id,
+						"Agent " + settings.name() + " became " + settings.status().name());
+				}
+			}
 		}
 		audit.record(company, id, null, owner, event, "AGENT", id, "Changed agent settings");
 		return saved;

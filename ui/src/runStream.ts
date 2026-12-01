@@ -2,7 +2,6 @@ import { readEventStream } from './eventStream'
 import type { RunStreamEvent } from './types'
 
 const eventTypes = new Set(['run.started', 'run.delta', 'run.tool_call', 'run.status', 'run.completed', 'run.heartbeat'])
-const terminal = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'])
 const delays = [500, 1500, 3000]
 
 export function streamRunEvents(
@@ -67,7 +66,7 @@ export function streamRunEvents(
         if (event.type === 'run.heartbeat' || (id && id !== lastEventId)) attempts = 0
         if (id !== undefined) lastEventId = id
         handlers.onEvent(event)
-        if (event.type === 'run.completed' || (event.type === 'run.status' && terminal.has(event.status))) close()
+        if (event.type === 'run.completed') close()
       })
       throw new Error('Connection to the run stream closed.')
     } catch (error) {

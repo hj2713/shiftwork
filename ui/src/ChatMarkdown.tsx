@@ -1,6 +1,33 @@
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { MarkdownTextPrimitive, type CodeHeaderProps } from '@assistant-ui/react-markdown'
 import remarkGfm from 'remark-gfm'
+
+export const chatMarkdownPlugins = [remarkGfm]
+
+function sanitizeMarkdownHref(href?: string): string | null {
+  if (!href) return null
+  const trimmed = href.trim()
+  if (!trimmed) return null
+  if (/^(https?:|mailto:)/i.test(trimmed) || /^\/(?![/\\])/.test(trimmed) || trimmed.startsWith('#')) {
+    return trimmed
+  }
+  return null
+}
+
+export function ChatMarkdownLink({ href, children }: ComponentProps<'a'>) {
+  const safeHref = sanitizeMarkdownHref(href)
+  if (!safeHref) return <span>{children}</span>
+  const isExternal = /^(https?:|mailto:)/i.test(safeHref)
+  return (
+    <a
+      href={safeHref}
+      target={isExternal ? '_blank' : undefined}
+      rel={isExternal ? 'noopener noreferrer' : undefined}
+    >
+      {children}
+    </a>
+  )
+}
 
 function CodeHeader({ language, code }: CodeHeaderProps) {
   const [copied, setCopied] = useState(false)
@@ -18,10 +45,10 @@ function CodeHeader({ language, code }: CodeHeaderProps) {
 }
 
 export function ChatMarkdown() {
-  return <MarkdownTextPrimitive className="chat-markdown" remarkPlugins={[remarkGfm]} defer
+  return <MarkdownTextPrimitive className="chat-markdown" remarkPlugins={chatMarkdownPlugins} defer
     components={{
       CodeHeader,
-      a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+      a: ChatMarkdownLink,
       img: () => null,
     }} />
 }

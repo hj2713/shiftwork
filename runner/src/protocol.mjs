@@ -73,14 +73,15 @@ export async function pair(origin, code, device, fetchImpl) {
 }
 
 export function protocol(origin, token, fetchImpl = fetch) {
-  const base = apiOrigin(origin) + '/api/runner'
+  const validatedOrigin = apiOrigin(origin)
+  const base = validatedOrigin + '/api/runner'
   return {
-    async post(path, body) {
+    origin: validatedOrigin,
+    async get(path) {
       const response = await fetchImpl(base + path, {
-        method: 'POST',
+        method: 'GET',
         redirect: 'error',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-        body: JSON.stringify(body),
+        headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}) },
         signal: AbortSignal.timeout(8000),
       })
       if (!response.ok) {
@@ -88,6 +89,69 @@ export function protocol(origin, token, fetchImpl = fetch) {
         throw new ProtocolError(response.status)
       }
       return response.json()
+    },
+    async post(path, body, { timeoutMs = 8000 } = {}) {
+      const response = await fetchImpl(base + path, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new ProtocolError(response.status)
+      }
+      return response.json()
+    },
+    async postText(path, text, { headers = {}, timeoutMs = 60000 } = {}) {
+      const response = await fetchImpl(base + path, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...headers,
+        },
+        body: text,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new ProtocolError(response.status)
+      }
+      return response.json()
+    },
+    async postBuffer(path, buffer, { headers = {}, timeoutMs = 60000 } = {}) {
+      const response = await fetchImpl(base + path, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...headers,
+        },
+        body: buffer,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new ProtocolError(response.status)
+      }
+      return response.json()
+    },
+    async getBuffer(path) {
+      const response = await fetchImpl(base + path, {
+        method: 'GET',
+        redirect: 'error',
+        headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+        signal: AbortSignal.timeout(30000),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new ProtocolError(response.status)
+      }
+      return Buffer.from(await response.arrayBuffer())
     },
   }
 }

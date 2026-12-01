@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { ApiError, fetchCompanies, fetchCompany } from './api'
+import { ApiError, fetchCompanies, fetchCompany, fetchTaskRadarCounts } from './api'
 import {
   CompanyNotFound,
   CompanyOverview,
@@ -87,6 +87,8 @@ export function WorkspaceFlow({
   const [missingCompanyIds, setMissingCompanyIds] = useState<Record<string, true>>({})
   const [checkingCompanyId, setCheckingCompanyId] = useState<string | null>(null)
   const [focusGoalPending, setFocusGoalPending] = useState(false)
+  const [tasksBadgeCount, setTasksBadgeCount] = useState(0)
+  const [radarTick, setRadarTick] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -178,6 +180,24 @@ export function WorkspaceFlow({
       writeLastCompanyId(profile.id, activeCompany.id)
     }
   }, [activeCompany, profile.id])
+
+  useEffect(() => {
+    if (!activeCompany) {
+      setTasksBadgeCount(0)
+      return
+    }
+    const controller = new AbortController()
+    fetchTaskRadarCounts(accessToken, activeCompany.id, controller.signal)
+      .then((counts) => {
+        if (!controller.signal.aborted && typeof counts?.needsInputCount === 'number') {
+          setTasksBadgeCount(counts.needsInputCount)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTasksBadgeCount(0)
+      })
+    return () => controller.abort()
+  }, [accessToken, activeCompany, radarTick])
 
   // Keep browser document title aligned with the active screen.
   useEffect(() => {
@@ -394,6 +414,7 @@ export function WorkspaceFlow({
       activeCompany={activeCompany}
       section={route.section}
       recentAgents={recentAgents}
+      tasksBadgeCount={tasksBadgeCount}
       profile={profile}
       onSelectCompany={handleSelectCompany}
       onSelectSection={handleSelectSection}
@@ -413,8 +434,8 @@ export function WorkspaceFlow({
       {route.section === 'docs' && <DocsWorkspace key={activeCompany.id} token={accessToken}
         companyId={activeCompany.id} docId={route.docId} />}
       {route.section === 'agents' && <AgentWorkspace key={activeCompany.id} token={accessToken} company={activeCompany}
-        agentId={route.agentId} tab={route.agentTab} onVisit={visit} onList={prune} onMissing={removeRecent} />}
-      {route.section === 'tasks' && <TaskWorkspace key={activeCompany.id} token={accessToken} company={activeCompany} taskId={route.taskId} />}
+        agentId={route.agentId} tab={route.agentTab} onVisit={visit} onList={prune} onMissing={removeRecent} onRadarChanged={() => setRadarTick((t) => t + 1)} />}
+      {route.section === 'tasks' && <TaskWorkspace key={activeCompany.id} token={accessToken} company={activeCompany} profile={profile} taskId={route.taskId} onRadarChanged={() => setRadarTick((t) => t + 1)} />}
       {route.section === 'chat' && <ChatWorkspace key={activeCompany.id} token={accessToken} companyId={activeCompany.id}
         threadId={route.threadId} messageId={route.chatMessageId} />}
       {route.section === 'settings' && <nav className="settings-sections" aria-label="Settings sections">
@@ -429,9 +450,9 @@ export function WorkspaceFlow({
       {(route.section === 'settings' && (route.settingsSub === 'team' || route.settingsSub === 'compliance')
         || ['directory', 'org-chart', 'inbox'].includes(route.section)) &&
         <section className="work-page"><h1>{labelFor(route.settingsSub ?? route.section)}</h1><p>This section is planned for a later release.</p></section>}
-      {route.section === 'approvals' && <ApprovalsWorkspace key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+      {route.section === 'approvals' && <ApprovalsWorkspace key={activeCompany.id} token={accessToken} companyId={activeCompany.id} onRadarChanged={() => setRadarTick((t) => t + 1)} />}
       {route.section === 'settings' && route.settingsSub === 'general' && (
-        <CompanySettings key={activeCompany.id}
+        <CompanySettings key={`company-settings-${activeCompany.id}`}
           accessToken={accessToken}
           company={activeCompany}
           focusGoalOnMount={focusGoalPending}
@@ -440,7 +461,7 @@ export function WorkspaceFlow({
         />
       )}
       {route.section === 'settings' && route.settingsSub === 'general' &&
-        <EmergencyPause key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+        <EmergencyPause key={`emergency-pause-${activeCompany.id}`} token={accessToken} companyId={activeCompany.id} />}
       </Suspense>
     </WorkspaceShell>
   )

@@ -305,6 +305,7 @@ it('connects local Claude and Antigravity subscriptions via browser OAuth and co
 
 it('reconnects the expired personal Cloud ChatGPT connection ID', async () => {
   const user = userEvent.setup()
+  const authPath = '/run/credentials/provider/auth.json'
   const path = '/api/me/connections/pinned-cloud/siwc/reconnect'
   const request = vi.mocked(fetch).mockImplementation(async (url) => {
     if (url === '/api/me/connections/capabilities') return Response.json({ cloudChatGptOAuthAvailable: true })
@@ -312,16 +313,43 @@ it('reconnects the expired personal Cloud ChatGPT connection ID', async () => {
       id: 'pinned-cloud', label: 'Pinned ChatGPT', provider: 'OPENAI', authKind: 'CLOUD_SIWC_OAUTH', health: 'NEEDS_REAUTH',
       capabilities: { requiresStoreFalse: true, supportsFileUpload: false },
     }])
-    if (url === path) return Response.json({ message: 'Sign-in is unavailable.' }, { status: 503 })
+    if (url === path) return Response.json({ message: `Could not open ${authPath}` }, { status: 503 })
     if (String(url).endsWith('/gmail/available')) return Response.json({ configured: false })
     return Response.json([])
   })
   render(<ConnectionsSettings token="fixture" companyId="company" />)
   await user.click(await screen.findByRole('button', { name: 'Reconnect' }))
-  expect(await screen.findByText('Sign-in is unavailable.')).toBeVisible()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not start ChatGPT sign-in. Try reconnecting again.')
+  expect(screen.queryByText(authPath, { exact: false })).toBeNull()
   expect(request).toHaveBeenCalledWith(path, expect.objectContaining({
     method: 'POST', headers: expect.objectContaining({ Authorization: 'Bearer fixture' }),
     body: JSON.stringify({ companyId: 'company', returnOrigin: window.location.origin }),
   }))
   expect(request.mock.calls.some(([url]) => url === '/api/me/connections/siwc/start')).toBe(false)
+})
+
+it.each([
+  ['LOCAL_CLAUDE_SUBSCRIPTION', 'ANTHROPIC'],
+  ['LOCAL_ANTIGRAVITY_SUBSCRIPTION', 'GEMINI'],
+])('connects a paired %s runner with browser sign-in disabled', async (authKind, provider) => {
+  const paths = vi.mocked(fetch).mockImplementation(async (path, init) => {
+    if (String(path).startsWith('/api/runners?')) return Response.json([
+      { ...runner, detectedProviders: [provider], supportedAuthKinds: [authKind] },
+      { ...runner, id: 'other', name: 'Incompatible laptop', supportedAuthKinds: [] },
+    ])
+    if (String(path).endsWith('/capabilities')) return Response.json({})
+    if (init?.method === 'POST') return Response.json({}, { status: 201 })
+    return Response.json([])
+  })
+  const user = userEvent.setup()
+  render(<ConnectionsSettings token="fixture" companyId="company" />)
+  await user.click(screen.getByRole('button', { name: 'Add personal connection' }))
+  await user.selectOptions(screen.getByLabelText('Connection type'), authKind)
+  await user.type(screen.getByLabelText('Connection name'), 'Paired subscription')
+  await user.selectOptions(await screen.findByLabelText('Local runner'), 'runner')
+  expect(screen.queryByRole('option', { name: 'Incompatible laptop' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Add connection' }))
+  const [path, init] = paths.mock.calls.find(([, init]) => init?.method === 'POST')!
+  expect(path).toBe('/api/me/connections')
+  expect(JSON.parse(String(init?.body))).toMatchObject({ authKind, provider, runnerId: 'runner', label: 'Paired subscription' })
 })

@@ -70,8 +70,14 @@ class ChatStreamServiceTest {
 			ProviderKind.OPENAI, ConnectionAuthKind.SERVER_API_KEY, BillingModel.API_METERED,
 			RunStatus.RUNNING, true, 0, null, null, null, List.of(), false, "Stopped by owner.", now, null);
 
+		var part = new ChatContentPart("part-1", 1, "metric_cards", "Snapshot",
+			java.util.Map.of("cards", List.of(java.util.Map.of("label", "Latency", "value", 42))), null);
+		var streamedPart = new ChatStreamService.StreamedRunPart(runId, agentId, "Researcher",
+			"part-1", 1, "COMPLETE", part);
+
 		when(chat.listMessages(any(), eq(companyId), eq(threadId), eq(6L), eq(200))).thenReturn(List.of(msg));
 		when(chat.listActiveThreadTraces(any(), eq(companyId), eq(threadId))).thenReturn(List.of(stopping));
+		when(orchestrator.activeStreamedParts(threadId)).thenReturn(java.util.Map.of(runId, List.of(streamedPart)));
 
 		var result = mvc.perform(get("/api/companies/" + companyId + "/chat/threads/" + threadId + "/stream")
 				.header("Authorization", "Bearer user")
@@ -91,5 +97,8 @@ class ChatStreamServiceTest {
 		assertTrue(body.contains("event:chat.run.started"), body);
 		assertTrue(body.contains("event:chat.run.status"), body);
 		assertTrue(body.contains("\"cancelRequested\":true"), body);
+		assertTrue(body.contains("event:chat.run.part"), body);
+		assertTrue(body.contains("\"partId\":\"part-1\""), body);
+		assertTrue(body.contains("\"type\":\"metric_cards\""), body);
 	}
 }

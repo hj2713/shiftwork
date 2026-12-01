@@ -138,14 +138,14 @@ class AcceptanceAndRaceIntegrationTest {
 		JsonNode archivedAgent = postJson("/api/companies/" + companyId + "/agents", ownerA,
 			"{\"name\":\"Archived Bot\",\"jobTitle\":\"Worker\"}", 201);
 		String archivedId = archivedAgent.get("id").asString();
+		JsonNode taskForArchived = postJson("/api/companies/" + companyId + "/tasks", ownerA,
+			"{\"title\":\"Should not run\",\"assignedAgentId\":\"" + archivedId + "\"}", 201);
 		mvc.perform(patch("/api/companies/" + companyId + "/agents/" + archivedId)
 				.header(HttpHeaders.AUTHORIZATION, ownerA)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"status\":\"ARCHIVED\"}"))
 			.andExpect(status().isOk());
 
-		JsonNode taskForArchived = postJson("/api/companies/" + companyId + "/tasks", ownerA,
-			"{\"title\":\"Should not run\",\"assignedAgentId\":\"" + archivedId + "\"}", 201);
 		postJson("/api/companies/" + companyId + "/tasks/" + taskForArchived.get("id").asString() + "/start",
 			ownerA, "{}", 409);
 

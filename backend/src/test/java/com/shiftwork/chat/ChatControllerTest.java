@@ -59,6 +59,8 @@ class ChatControllerTest {
 			.andExpect(status().isUnauthorized());
 		mvc.perform(get("/api/companies/" + companyId + "/chat/threads/" + threadId + "/messages"))
 			.andExpect(status().isUnauthorized());
+		mvc.perform(get("/api/companies/" + companyId + "/chat/threads/" + threadId + "/messages/" + messageId + "/replies"))
+			.andExpect(status().isUnauthorized());
 		mvc.perform(post("/api/companies/" + companyId + "/chat/threads/" + threadId + "/messages")
 			.contentType(MediaType.APPLICATION_JSON).content("{\"body\":\"Hi\"}"))
 			.andExpect(status().isUnauthorized());
@@ -115,7 +117,16 @@ class ChatControllerTest {
 		when(chat.getRunExecutionLog(any(), eq(companyId), eq(runId))).thenReturn(
 			new ChatService.RunLogResult(runId, true, List.of(new RunLogEntry(now, "output", "Done"))));
 		when(chat.listMessages(any(), eq(companyId), eq(threadId), eq(0L), eq(200))).thenReturn(List.of(userMsg));
-		when(streams.open(eq(threadId), any(), any())).thenReturn(new SseEmitter());
+		when(chat.listMessages(any(), eq(companyId), eq(threadId), isNull(), eq(10L), isNull(), eq(50)))
+			.thenReturn(List.of(userMsg));
+		when(chat.listMessages(any(), eq(companyId), eq(threadId), isNull(), isNull(), eq(messageId), eq(20)))
+			.thenReturn(List.of(userMsg));
+		var replyMsg = new ChatMessage(UUID.randomUUID(), threadId, 2L, ChatSenderKind.AGENT, null, agentId,
+			"Writer", messageId, 0, runId, 0, "Direct reply", List.of(), null, null, now);
+		when(chat.listDirectReplies(any(), eq(companyId), eq(threadId), eq(messageId), isNull(), isNull()))
+			.thenReturn(new ChatMessageRepliesResponse(userMsg, List.of(replyMsg), 1, false, null));
+		when(orchestrator.activeStreamedParts(threadId)).thenReturn(java.util.Map.of());
+		when(streams.open(eq(threadId), any(), any(), any())).thenReturn(new SseEmitter());
 
 		var stoppingSpan = new AgentTraceSpan(runId, null, runId, messageId, agentId, "Writer", ProviderKind.OPENAI,
 			ConnectionAuthKind.SERVER_API_KEY, BillingModel.API_METERED, RunStatus.RUNNING, true, 0, null,
@@ -171,6 +182,24 @@ class ChatControllerTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.storageAvailable").value(true))
 			.andExpect(jsonPath("$.entries[0].eventType").value("output"));
+
+		mvc.perform(get("/api/companies/" + companyId + "/chat/threads/" + threadId + "/messages?beforeSeq=10&limit=50")
+				.header("Authorization", "Bearer user"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[0].id").value(messageId.toString()));
+
+		mvc.perform(get("/api/companies/" + companyId + "/chat/threads/" + threadId + "/messages?aroundMessageId=" + messageId + "&limit=20")
+				.header("Authorization", "Bearer user"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[0].id").value(messageId.toString()));
+
+		mvc.perform(get("/api/companies/" + companyId + "/chat/threads/" + threadId + "/messages/" + messageId + "/replies")
+				.header("Authorization", "Bearer user"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.parent.id").value(messageId.toString()))
+			.andExpect(jsonPath("$.replies[0].replyToMessageId").value(messageId.toString()))
+			.andExpect(jsonPath("$.totalReplies").value(1))
+			.andExpect(jsonPath("$.hasMore").value(false));
 
 		mvc.perform(get("/api/companies/" + companyId + "/chat/threads/" + threadId + "/stream")
 				.header("Authorization", "Bearer user")

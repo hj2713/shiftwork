@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import {
   ApiError, createAgent, createAgentInstruction, deleteAgentInstruction, fetchAgent, fetchAgentActivity,
-  fetchAgentInstructions, fetchAgentOverview, fetchAgentRuns, fetchAgents, fetchCompanyConnections,
+  fetchAgentInstructions, fetchAgentOverview, fetchAgentRuns, fetchAgents, fetchApprovals, fetchCompanyConnections,
   fetchMyConnections, resolveAgentConnection, setAgentPaused, updateAgent, updateAgentInstruction,
   fetchAgentActivityCsv, fetchInstructionRevisions, restoreInstructionRevision,
 } from './api'
@@ -11,9 +11,12 @@ import { AgentMemoryTab, AgentSecretsTab } from './AgentDataTabs'
 import { AgentRuntimeTab } from './AgentRuntimeTab'
 import { authLabels } from './ConnectionSettings'
 import { AgentToolAccess } from './PersonalTools'
+import { RunWorkspaceStatus } from './RunWorkspaceStatus'
+import { runAuthModeLabel } from './connectionPresentation'
 import { agentPath, companyPath, navigateTo, taskPath } from './router'
-import { NewTaskDialog, RunDetailDialog, RunRemediation, runStatuses } from './TaskWorkspace'
-import type { Agent, AgentInstructionFile, AgentPermissions, AgentRoleType, AgentTab, AuditEvent, Company, InstructionRevision, RunStatus } from './types'
+import { resolveCanAssignToAgents, resolveCanAssignToHumans, resolveTaskCreationMode, taskCreationModeLabel } from './TaskHelpers'
+import { NewTaskDialog, RunDetailDialog, RunFailure, RunRemediation, runStatuses } from './TaskWorkspace'
+import type { Agent, AgentInstructionFile, AgentPermissions, AgentRoleType, AgentTab, AgentTaskCreationMode, ApprovalRequest, AuditEvent, Company, InstructionRevision, RunStatus } from './types'
 import { ActionError, Badge, codeDate, Dialog, labelFor, LoadError, useAction, WorkspaceLink } from './WorkspaceControls'
 import { useResource } from './workspaceData'
 
@@ -36,8 +39,6 @@ const roles: AgentRoleType[] = ['GENERAL', 'LEAD', 'RESEARCHER', 'ENGINEER', 'WR
 const permissionOptions = {
   canPublishDocs: 'Can publish docs',
   canEditDocs: 'Can edit docs',
-  canCreateTasks: 'Can create tasks',
-  canAssignTasksWithinCompany: 'Can assign tasks within company',
   canWebSearch: 'Can use web search',
 } as const
 
@@ -45,16 +46,16 @@ export type AgentRecent = Pick<Agent, 'id' | 'name' | 'paletteId' | 'characterVe
 type AgentProps = { token: string; companyId: string; agent: Agent }
 type EditableAgent = AgentProps & { onSaved: (agent: Agent) => void }
 
-export function AgentWorkspace({ token, company, agentId, tab = 'overview', onVisit, onList, onMissing }: {
+export function AgentWorkspace({ token, company, agentId, tab = 'overview', onVisit, onList, onMissing, onRadarChanged }: {
   token: string; company: Company; agentId?: string; tab?: AgentTab
-  onVisit: (agent: AgentRecent) => void; onList: (agents: Agent[]) => void; onMissing: (id: string) => void
+  onVisit: (agent: AgentRecent) => void; onList: (agents: Agent[]) => void; onMissing: (id: string) => void; onRadarChanged?: () => void
 }) {
   return agentId
-    ? <AgentDetail key={agentId} token={token} company={company} agentId={agentId} tab={tab} onVisit={onVisit} onMissing={onMissing} />
-    : <AgentsDirectory token={token} companyId={company.id} onList={onList} />
+    ? <AgentDetail key={agentId} token={token} company={company} agentId={agentId} tab={tab} onVisit={onVisit} onMissing={onMissing} onRadarChanged={onRadarChanged} />
+    : <AgentsDirectory token={token} companyId={company.id} onList={onList} onRadarChanged={onRadarChanged} />
 }
 
-function AgentsDirectory({ token, companyId, onList }: { token: string; companyId: string; onList: (agents: Agent[]) => void }) {
+function AgentsDirectory({ token, companyId, onList, onRadarChanged }: { token: string; companyId: string; onList: (agents: Agent[]) => void; onRadarChanged?: () => void }) {
   const resource = useResource(useCallback((signal) => fetchAgents(token, companyId, signal), [token, companyId]))
   const [creating, setCreating] = useState(false)
   const [assignedAgent, setAssignedAgent] = useState<Agent>()
@@ -82,7 +83,7 @@ function AgentsDirectory({ token, companyId, onList }: { token: string; companyI
     </ul> : <div className="work-panel work-stack"><h2>No agents yet</h2><p>Create an agent to give it a role and assign work.</p></div>)}
     {creating && <CreateAgentDialog token={token} companyId={companyId} onClose={() => setCreating(false)} />}
     {assignedAgent && <NewTaskDialog token={token} companyId={companyId} agents={[]} assignedAgent={assignedAgent} onClose={() => setAssignedAgent(undefined)}
-      onSaved={(task) => navigateTo(taskPath(companyId, task.id))} />}
+      onSaved={(task) => { onRadarChanged?.(); navigateTo(taskPath(companyId, task.id)) }} />}
   </section>
 }
 
@@ -165,9 +166,9 @@ function CreateAgentDialog({ token, companyId, onClose }: { token: string; compa
   </Dialog>
 }
 
-function AgentDetail({ token, company, agentId, tab, onVisit, onMissing }: {
+function AgentDetail({ token, company, agentId, tab, onVisit, onMissing, onRadarChanged }: {
   token: string; company: Company; agentId: string; tab: AgentTab
-  onVisit: (agent: AgentRecent) => void; onMissing: (id: string) => void
+  onVisit: (agent: AgentRecent) => void; onMissing: (id: string) => void; onRadarChanged?: () => void
 }) {
   const companyId = company.id
   const resource = useResource(useCallback((signal) => fetchAgent(token, companyId, agentId, signal), [token, companyId, agentId]))
@@ -237,6 +238,7 @@ function AgentDetail({ token, company, agentId, tab, onVisit, onMissing }: {
         </div>
       </div>
       <ActionError message={action.message} />
+      <AgentDetailHeaderNotice token={token} companyId={companyId} agent={agent} />
     </header>
     <div className="agent-layout">
       <div className="agent-section-picker work-form"><label>Agent section
@@ -270,7 +272,7 @@ function AgentDetail({ token, company, agentId, tab, onVisit, onMissing }: {
       </div>
     </div>
     {creatingTask && <NewTaskDialog token={token} companyId={companyId} agents={[]} assignedAgent={agent} onClose={() => setCreatingTask(false)}
-      onSaved={(task) => navigateTo(taskPath(companyId, task.id))} />}
+      onSaved={(task) => { onRadarChanged?.(); navigateTo(taskPath(companyId, task.id)) }} />}
     {archive && <Dialog title="Archive agent" onClose={() => setArchive(false)}><div className="work-stack">
       <p>Archive {agent.name}? Archived agents cannot start new work.</p>
       <ActionError message={action.message} />
@@ -280,6 +282,46 @@ function AgentDetail({ token, company, agentId, tab, onVisit, onMissing }: {
       )}>Archive agent</button></div>
     </div></Dialog>}
   </section>
+}
+
+function AgentDetailHeaderNotice({ token, companyId, agent }: { token: string; companyId: string; agent: Agent }) {
+  const [pendingProposals, setPendingProposals] = useState(0)
+  const mode = resolveTaskCreationMode(agent.permissions)
+
+  useEffect(() => {
+    if (mode !== 'PROPOSE_APPROVAL') {
+      setPendingProposals(0)
+      return
+    }
+    const controller = new AbortController()
+    fetchApprovals(token, companyId, controller.signal, { agentId: agent.id })
+      .then((list) => {
+        if (controller.signal.aborted || !Array.isArray(list)) return
+        const count = list.filter(
+          (item: ApprovalRequest) =>
+            item.agentId === agent.id
+            && item.status === 'PENDING'
+            && (item.actionKind === 'CREATE_TASK' || item.actionKind === 'CREATE_SUBTASKS'),
+        ).length
+        setPendingProposals(count)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [agent.id, companyId, mode, token])
+
+  if (mode !== 'PROPOSE_APPROVAL' || pendingProposals <= 0) return null
+  return (
+    <div className="work-warning task-proposal-banner" role="status">
+      <div className="work-heading">
+        <span>
+          {agent.name} has <strong>{pendingProposals}</strong> pending task proposal{pendingProposals === 1 ? '' : 's'} awaiting approval.
+        </span>
+        <WorkspaceLink className="action-button" href={companyPath(companyId, 'approvals')}>
+          Review proposals
+        </WorkspaceLink>
+      </div>
+    </div>
+  )
 }
 
 function AgentOverview({ token, companyId, agent }: AgentProps) {
@@ -318,7 +360,12 @@ function AgentOverview({ token, companyId, agent }: AgentProps) {
       </dl>
     </section>
     <section className="work-panel work-stack"><h2>Capabilities and instructions</h2>
-      {permitted.length > 0 && <div className="work-actions">{permitted.map(([key, label]) => <Badge key={key} value={label} />)}</div>}
+      <div className="work-actions">
+        <Badge value={`Task creation: ${taskCreationModeLabel(resolveTaskCreationMode(agent.permissions))}`} />
+        {resolveCanAssignToAgents(agent.permissions) && <Badge value="Can assign to agents" />}
+        {resolveCanAssignToHumans(agent.permissions) && <Badge value="Can assign to humans" />}
+        {permitted.map(([key, label]) => <Badge key={key} value={label} />)}
+      </div>
       {instructions.state.status === 'loading' && <p role="status">Loading instructions…</p>}
       {instructions.state.status === 'error' && <LoadError error={instructions.state.error} onRetry={instructions.reload} />}
       {instructions.state.status === 'ready' && <div className="work-actions">
@@ -487,23 +534,125 @@ function InstructionHistory({ token, companyId, agentId, file, onClose, onRestor
   </Dialog>
 }
 
+const taskCreationModes: Array<{ value: AgentTaskCreationMode; label: string; description: string }> = [
+  { value: 'DISABLED', label: 'Disabled', description: 'Agent cannot create new tasks or subtasks.' },
+  { value: 'PROPOSE_APPROVAL', label: 'Require approval', description: 'Drafted tasks enter the Approvals inbox until a human approves.' },
+  { value: 'DIRECT', label: 'Create directly', description: 'Agent creates tasks immediately within per-run and hourly caps.' },
+]
+
 function AgentPermissionsTab({ token, companyId, agent, onSaved }: EditableAgent) {
   const action = useAction()
-  const options = Object.entries({
+  const [taskCreationMode, setTaskCreationMode] = useState<AgentTaskCreationMode>(() => resolveTaskCreationMode(agent.permissions))
+  const [canAssignToAgents, setCanAssignToAgents] = useState<boolean>(() => resolveCanAssignToAgents(agent.permissions))
+  const [canAssignToHumans, setCanAssignToHumans] = useState<boolean>(() => resolveCanAssignToHumans(agent.permissions))
+  const [maxTasksPerRun, setMaxTasksPerRun] = useState<string>(() => agent.permissions.maxTasksPerRun != null ? String(agent.permissions.maxTasksPerRun) : '5')
+  const [maxTasksPerHour, setMaxTasksPerHour] = useState<string>(() => agent.permissions.maxTasksPerHour != null ? String(agent.permissions.maxTasksPerHour) : '20')
+
+  useEffect(() => {
+    setTaskCreationMode(resolveTaskCreationMode(agent.permissions))
+    setCanAssignToAgents(resolveCanAssignToAgents(agent.permissions))
+    setCanAssignToHumans(resolveCanAssignToHumans(agent.permissions))
+    setMaxTasksPerRun(agent.permissions.maxTasksPerRun != null ? String(agent.permissions.maxTasksPerRun) : '5')
+    setMaxTasksPerHour(agent.permissions.maxTasksPerHour != null ? String(agent.permissions.maxTasksPerHour) : '20')
+  }, [agent.updatedAt, agent.permissions])
+
+  const checkboxOptions = Object.entries({
     ...permissionOptions,
     requireApprovalForExternalSend: 'Require approval for external messages',
     requireApprovalForDocPublish: 'Require approval to publish documents',
-  }) as [Exclude<keyof AgentPermissions, 'allowedEgressDomains'>, string][]
+  }) as [keyof typeof permissionOptions | 'requireApprovalForExternalSend' | 'requireApprovalForDocPublish', string][]
+
+  function parseCap(raw: string, fallback: number): number {
+    const parsed = Number.parseInt(raw.trim(), 10)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+  }
+
   return <div className="work-stack"><section className="work-panel work-stack"><h2>Permissions</h2>
     <p>Actions are recorded on behalf of <strong>{agent.responsibleUserLabel}</strong>, the responsible owner.</p>
     <form className="work-form" key={agent.updatedAt} onSubmit={(event) => {
       event.preventDefault()
       const data = new FormData(event.currentTarget)
-      const permissions: AgentPermissions = { ...agent.permissions }
-      for (const [key] of options) permissions[key] = data.has(key)
+      const permissions: AgentPermissions = {
+        ...agent.permissions,
+        taskCreationMode,
+        canCreateTasks: taskCreationMode !== 'DISABLED',
+        canAssignToAgents,
+        canAssignTasksWithinCompany: canAssignToAgents,
+        canAssignToHumans,
+        maxTasksPerRun: taskCreationMode === 'DISABLED' ? agent.permissions.maxTasksPerRun ?? 5 : parseCap(maxTasksPerRun, 5),
+        maxTasksPerHour: taskCreationMode === 'DISABLED' ? agent.permissions.maxTasksPerHour ?? 20 : parseCap(maxTasksPerHour, 20),
+        maxAgentHierarchyDepth: agent.permissions.maxAgentHierarchyDepth ?? 2,
+      }
+      for (const [key] of checkboxOptions) permissions[key] = data.has(key)
       void action.run(() => updateAgent(token, companyId, agent.id, { permissions }), onSaved)
     }}>
-      {options.map(([key, label]) => <label className="work-check" key={key}>
+      <fieldset className="work-document-options agent-task-allowances">
+        <legend>Task creation &amp; assignment</legend>
+        <div className="agent-allowance-modes" role="radiogroup" aria-label="Task creation mode">
+          {taskCreationModes.map((option) => (
+            <label key={option.value} className={`agent-allowance-mode${taskCreationMode === option.value ? ' is-selected' : ''}`}>
+              <input
+                type="radio"
+                name="taskCreationMode"
+                value={option.value}
+                checked={taskCreationMode === option.value}
+                onChange={() => setTaskCreationMode(option.value)}
+              />
+              <div>
+                <strong>{option.label}</strong>
+                <p className="work-meta">{option.description}</p>
+              </div>
+            </label>
+          ))}
+        </div>
+
+        <label className="work-check">
+          <input
+            type="checkbox"
+            checked={canAssignToAgents}
+            onChange={(event) => setCanAssignToAgents(event.target.checked)}
+          />
+          Can assign tasks to other agents
+        </label>
+        <label className="work-check">
+          <input
+            type="checkbox"
+            checked={canAssignToHumans}
+            onChange={(event) => setCanAssignToHumans(event.target.checked)}
+          />
+          Can assign tasks to humans
+        </label>
+
+        {taskCreationMode !== 'DISABLED' && (
+          <div className="work-fields">
+            <label>
+              Max tasks per run
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={maxTasksPerRun}
+                onChange={(event) => setMaxTasksPerRun(event.target.value)}
+              />
+            </label>
+            <label>
+              Max tasks per hour
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={maxTasksPerHour}
+                onChange={(event) => setMaxTasksPerHour(event.target.value)}
+              />
+            </label>
+          </div>
+        )}
+        <p className="work-meta">
+          Agent-created subtasks cap at Parent → Child depth (2); deeper child tasks automatically flatten as siblings.
+        </p>
+      </fieldset>
+
+      {checkboxOptions.map(([key, label]) => <label className="work-check" key={key}>
         <input name={key} type="checkbox" defaultChecked={agent.permissions[key]} />{label}
       </label>)}
       <ActionError message={action.message} />
@@ -577,15 +726,19 @@ function AgentRuns({ token, companyId, agent }: AgentProps) {
     {runs.state.status === 'loading' && <p role="status">Loading runs…</p>}
     {runs.state.status === 'error' && <LoadError error={runs.state.error} onRetry={runs.reload} />}
     {runs.state.status === 'ready' && (runs.state.data.length ? <ul className="work-list">
-      {[...runs.state.data].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map((run) => <li key={run.id} className="work-row">
-        <div><WorkspaceLink className="mono work-row-link" href={`${path}?${new URLSearchParams({ run: run.id })}`}>{run.shortId}</WorkspaceLink>
-          <p className="work-meta">{labelFor(run.trigger)} · {codeDate(run.createdAt)}{run.durationMs === null ? '' : ` · ${run.durationMs / 1000}s`}</p>
-          {[run.connectionLabel, run.runnerName].some(Boolean) && <p>{[run.connectionLabel, run.runnerName].filter(Boolean).join(' · ')}</p>}
-          {(run.failureMessage || run.failureKind) && <p>{run.failureMessage ?? labelFor(run.failureKind!)}</p>}
-          <RunRemediation run={run} companyId={companyId} />
-        </div>
-        <Badge value={labelFor(run.status)} tone={run.status === 'SUCCEEDED' ? 'success' : undefined} />
-      </li>)}
+      {[...runs.state.data].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map((run) => {
+        const connection = [runAuthModeLabel(run), run.connectionLabel, run.runnerName].filter(Boolean).join(' · ')
+        return <li key={run.id} className="work-row">
+          <div><WorkspaceLink className="mono work-row-link" href={`${path}?${new URLSearchParams({ run: run.id })}`}>{run.shortId}</WorkspaceLink>
+            <p className="work-meta">{labelFor(run.trigger)} · {codeDate(run.createdAt)}{run.durationMs === null ? '' : ` · ${run.durationMs / 1000}s`}</p>
+            {connection && <p className="work-meta">{connection}</p>}
+            <RunWorkspaceStatus run={run} compact />
+            <RunFailure run={run} />
+            <RunRemediation run={run} companyId={companyId} />
+          </div>
+          <Badge value={labelFor(run.status)} tone={run.status === 'SUCCEEDED' ? 'success' : undefined} />
+        </li>
+      })}
     </ul> : <p className="work-meta">No runs match this filter.</p>)}
     {selected && <RunDetailDialog key={selected} token={token} companyId={companyId} runId={selected}
       onClose={() => navigateTo(path, { replace: true })} onChanged={runs.reload} />}

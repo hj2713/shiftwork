@@ -146,12 +146,14 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 	@Override
 	public Optional<TaskInput> lockTask(UUID company, UUID task) {
 		return db.fetchOptional("""
-			select t.assigned_agent_id, t.override_connection_id, t.active_run_id, t.task_key, t.title, t.description, t.goal_snapshot, t.due_at, t.status
+			select t.assigned_agent_id, t.override_connection_id, t.active_run_id, t.task_key, t.title, t.description, t.goal_snapshot, t.due_at, t.status,
+			       t.assignee_type, t.contract_version, t.acceptance_criteria
 			  from shiftwork_work.tasks t
 			 where t.company_id = ? and t.id = ? for update of t
 			""", company, task).map(r -> new TaskInput(task, r.get(0, UUID.class), r.get(1, UUID.class),
 			r.get(2, UUID.class), r.get(3, String.class), r.get(4, String.class), r.get(5, String.class), r.get(6, String.class),
-			r.get(7, Instant.class), r.get(8, TaskStatus.class)));
+			r.get(7, Instant.class), r.get(8, TaskStatus.class),
+			r.get(9, TaskAssigneeType.class), r.get(10, int.class), r.get(11, String.class)));
 	}
 
 	@Override
@@ -243,31 +245,34 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 	@Override
 	public List<RunnerProtocol.RunPayload> claim(UUID runnerId, int limit, List<ProviderKind> providers) {
 		var claimed = new java.util.ArrayList<RunnerProtocol.RunPayload>(limit);
-		for (int i = 0; i < limit; i++) {
-			var next = claimOne(runnerId, providers);
-			if (next.isEmpty()) break;
-			claimed.add(next.get());
+		var saturatedCompanies = new java.util.HashSet<UUID>();
+		while (claimed.size() < limit) {
+			var next = claimOne(runnerId, providers, saturatedCompanies);
+			if (next == null) break;
+			next.ifPresent(claimed::add);
 		}
 		return List.copyOf(claimed);
 	}
 
-	private Optional<RunnerProtocol.RunPayload> claimOne(UUID runnerId, List<ProviderKind> providers) {
+	private Optional<RunnerProtocol.RunPayload> claimOne(UUID runnerId, List<ProviderKind> providers,
+		java.util.Set<UUID> saturatedCompanies) {
 		String[] detected = providers == null ? null : providers.stream().map(Enum::name).toArray(String[]::new);
-		return db.fetchOptional("""
-			with eligible as (
-			 select r.id, r.created_at
-			 from shiftwork_work.task_runs r
-			 join shiftwork_runtime.local_runners runner on runner.id = ?
-			 join shiftwork_runtime.ai_connections c on c.id = r.connection_id
-			 join shiftwork_agent.agents a on a.id = r.agent_id and a.company_id = r.company_id
-			 join shiftwork_company.companies comp on comp.id = r.company_id and comp.emergency_paused_at is null
-			 join shiftwork_agent.agent_schedules schedule on schedule.agent_id = a.id
+		UUID[] excluded = saturatedCompanies.toArray(UUID[]::new);
+		var candidates = db.fetch("""
+			select r.id, r.company_id, r.task_id
+			  from shiftwork_work.task_runs r
+			  join shiftwork_runtime.local_runners runner on runner.id = ?
+			  join shiftwork_runtime.ai_connections c on c.id = r.connection_id
+			  join shiftwork_agent.agents a on a.id = r.agent_id and a.company_id = r.company_id
+			  join shiftwork_company.companies comp on comp.id = r.company_id and comp.emergency_paused_at is null
+			  join shiftwork_agent.agent_schedules schedule on schedule.agent_id = a.id
 			 where r.target_user_id = runner.owner_user_id
+			   and not (r.company_id = any(cast(? as uuid[])))
 			   and (runner.company_id is null or runner.company_id = r.company_id)
 			   and (r.runner_id is null or r.runner_id = runner.id)
 			   and runner.status = 'ONLINE' and runner.last_heartbeat_at > clock_timestamp() - interval '45 seconds'
 			   and r.status in ('QUEUED', 'AWAITING_LOCAL_RUNNER') and not r.cancel_requested
-			   and r.auth_kind in ('LOCAL_CHATGPT_SUBSCRIPTION', 'LOCAL_API_KEY')
+			   and r.auth_kind in ('LOCAL_CHATGPT_SUBSCRIPTION', 'LOCAL_CLAUDE_SUBSCRIPTION', 'LOCAL_ANTIGRAVITY_SUBSCRIPTION', 'LOCAL_API_KEY')
 			   and c.scope = 'USER_PERSONAL' and c.owner_user_id = runner.owner_user_id
 			   and c.provider = r.provider and c.auth_kind = r.auth_kind
 			   and (c.bound_runner_id is null or c.bound_runner_id = runner.id)
@@ -275,7 +280,8 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			   and (c.health <> 'RATE_LIMITED' or c.rate_limit_reset_at <= clock_timestamp())
 			   and a.status = 'ACTIVE' and a.responsible_user_id = runner.owner_user_id
 			   and (select count(*) from shiftwork_work.task_runs active
-			          where active.agent_id = a.id and active.status = 'RUNNING') < schedule.max_concurrent_runs
+			          where active.agent_id = a.id
+			            and (active.status = 'RUNNING' or (active.status = 'AWAITING_APPROVAL' and active.acp_approval_in_place))) < schedule.max_concurrent_runs
 			   and (a.runner_id is null or a.runner_id = runner.id)
 			   and runner.supported_providers @> jsonb_build_array(r.provider)
 			   and runner.capabilities_json->'supportedAuthKinds' @> jsonb_build_array(r.auth_kind)
@@ -288,46 +294,127 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			        where t.id = r.task_id and t.company_id = r.company_id and t.active_run_id = r.id
 			          and t.status not in ('DONE', 'CANCELLED')))
 			 order by r.created_at, r.id
-			 limit 1 for update of a, r, c skip locked
-			), claimed as (
-			 update shiftwork_work.task_runs r
-			    set status = 'RUNNING', runner_id = ?, claimed_at = clock_timestamp(),
-			        started_at = clock_timestamp(), failure_kind = null,
-			        lease_expires_at = clock_timestamp() + (
-			           coalesce(nullif((r.packet_payload->>'timeoutSec')::integer, 0), 300)
-			           + coalesce((r.packet_payload->>'graceSec')::integer, 15) + 45
-			        ) * interval '1 second'
-			   from eligible e where r.id = e.id
-			 returning r.id, r.created_at, r.packet_payload
-			)
-			select packet_payload from claimed order by created_at, id
-			""", runnerId, detected, detected, runnerId)
-			.map(row -> json.readValue(row.get(0, JSONB.class).data(), RunnerProtocol.RunPayload.class));
+			 limit 16
+			""", runnerId, excluded, detected, detected);
+		if (candidates.isEmpty()) return null;
+		for (Record candidate : candidates) {
+			UUID candidateId = candidate.get(0, UUID.class);
+			UUID companyId = candidate.get(1, UUID.class);
+			UUID candidateTaskId = candidate.get(2, UUID.class);
+			if (saturatedCompanies.contains(companyId)) continue;
+			String defaultBranch = acquireCompanySlotOrMarkWaiting(companyId);
+			if (defaultBranch == null) {
+				saturatedCompanies.add(companyId);
+				continue;
+			}
+			if (candidateTaskId != null) {
+				lockTask(companyId, candidateTaskId);
+			}
+			var claimed = db.fetchOptional("""
+				with eligible as (
+				 select r.id, r.created_at
+				 from shiftwork_work.task_runs r
+				 join shiftwork_runtime.local_runners runner on runner.id = ?
+				 join shiftwork_runtime.ai_connections c on c.id = r.connection_id
+				 join shiftwork_agent.agents a on a.id = r.agent_id and a.company_id = r.company_id
+				 join shiftwork_company.companies comp on comp.id = r.company_id and comp.emergency_paused_at is null
+				 join shiftwork_agent.agent_schedules schedule on schedule.agent_id = a.id
+				 where r.id = ?
+				   and r.target_user_id = runner.owner_user_id
+				   and (runner.company_id is null or runner.company_id = r.company_id)
+				   and (r.runner_id is null or r.runner_id = runner.id)
+				   and runner.status = 'ONLINE' and runner.last_heartbeat_at > clock_timestamp() - interval '45 seconds'
+				   and r.status in ('QUEUED', 'AWAITING_LOCAL_RUNNER') and not r.cancel_requested
+				   and r.auth_kind in ('LOCAL_CHATGPT_SUBSCRIPTION', 'LOCAL_CLAUDE_SUBSCRIPTION', 'LOCAL_ANTIGRAVITY_SUBSCRIPTION', 'LOCAL_API_KEY')
+				   and c.scope = 'USER_PERSONAL' and c.owner_user_id = runner.owner_user_id
+				   and c.provider = r.provider and c.auth_kind = r.auth_kind
+				   and (c.bound_runner_id is null or c.bound_runner_id = runner.id)
+				   and c.health not in ('NEEDS_REAUTH', 'DISABLED')
+				   and (c.health <> 'RATE_LIMITED' or c.rate_limit_reset_at <= clock_timestamp())
+				   and a.status = 'ACTIVE' and a.responsible_user_id = runner.owner_user_id
+				   and (select count(*) from shiftwork_work.task_runs active
+				          where active.agent_id = a.id
+				            and (active.status = 'RUNNING' or (active.status = 'AWAITING_APPROVAL' and active.acp_approval_in_place))) < schedule.max_concurrent_runs
+				   and (a.runner_id is null or a.runner_id = runner.id)
+				   and runner.supported_providers @> jsonb_build_array(r.provider)
+				   and runner.capabilities_json->'supportedAuthKinds' @> jsonb_build_array(r.auth_kind)
+				   and (cast(? as text[]) is null or r.provider = any(cast(? as text[])))
+				   and r.packet_payload is not null
+				   and ((r.trigger_kind = 'TEST' and r.task_id is null)
+				     or (r.trigger_kind in ('CHAT', 'HANDOFF') and r.task_id is null and r.chat_thread_id is not null)
+				     or exists (
+				       select 1 from shiftwork_work.tasks t
+				        where t.id = r.task_id and t.company_id = r.company_id and t.active_run_id = r.id
+				          and t.status not in ('DONE', 'CANCELLED')))
+				 limit 1 for update of a, r, c skip locked
+				), claimed as (
+				 update shiftwork_work.task_runs r
+				    set status = 'RUNNING', runner_id = ?, claimed_at = clock_timestamp(),
+				        started_at = clock_timestamp(), failure_kind = null,
+				        workspace_state = 'PROVISIONING',
+				        base_branch = ?,
+				        run_branch = 'shiftwork/run/' || r.id::text,
+				        worktree_key = 'workspaces/' || r.company_id::text || '/worktrees/' || r.id::text,
+				        workspace_slot_acquired_at = clock_timestamp(),
+				        lease_expires_at = clock_timestamp() + (
+				           coalesce(nullif((r.packet_payload->>'timeoutSec')::integer, 0), 300)
+				           + coalesce((r.packet_payload->>'graceSec')::integer, 15) + 45
+				        ) * interval '1 second'
+				   from eligible e where r.id = e.id
+				 returning r.id, r.task_id, r.agent_id, r.packet_payload
+				)
+				select id, task_id, agent_id, packet_payload from claimed
+				""", runnerId, candidateId, detected, detected, runnerId, defaultBranch);
+			if (claimed.isPresent()) {
+				Record cr = claimed.get();
+				UUID runId = cr.get(0, UUID.class);
+				UUID taskId = cr.get(1, UUID.class);
+				UUID agentId = cr.get(2, UUID.class);
+				if (taskId != null) {
+					TaskActivitySql.recordRunLifecycle(db, json, companyId, taskId, agentId, runId,
+						TaskActivityActorType.RUNNER, null, "run.started", List.of(),
+						"Runner claimed run #" + runId.toString().substring(0, 8),
+						java.util.Map.of("runId", runId.toString(), "status", "RUNNING"));
+				}
+				return Optional.of(json.readValue(cr.get(3, JSONB.class).data(), RunnerProtocol.RunPayload.class));
+			}
+		}
+		return Optional.empty();
 	}
 
 	@Override
-	public List<ServerRunClaim> claimServerRuns(int limit, boolean localCodex, boolean cloudSiwc, boolean serverApiKey) {
-		if (!localCodex && !cloudSiwc && !serverApiKey) return List.of();
+	public List<ServerRunClaim> claimServerRuns(int limit, boolean localChatGpt, boolean localCli,
+		boolean cloudSiwc, boolean serverApiKey) {
+		if (!localChatGpt && !localCli && !cloudSiwc && !serverApiKey) return List.of();
 		var claimed = new java.util.ArrayList<ServerRunClaim>(limit);
-		for (int i = 0; i < limit; i++) {
-			var next = claimOneServerRun(localCodex, cloudSiwc, serverApiKey);
-			if (next.isEmpty()) break;
-			claimed.add(next.get());
+		var saturatedCompanies = new java.util.HashSet<UUID>();
+		while (claimed.size() < limit) {
+			var next = claimOneServerRun(localChatGpt, localCli, cloudSiwc, serverApiKey, saturatedCompanies);
+			if (next == null) break;
+			next.ifPresent(claimed::add);
 		}
 		return List.copyOf(claimed);
 	}
 
-	private Optional<ServerRunClaim> claimOneServerRun(boolean localCodex, boolean cloudSiwc, boolean serverApiKey) {
-		return db.fetchOptional("""
-			with eligible as (
-			 select r.id, r.created_at
-			 from shiftwork_work.task_runs r
-			 join shiftwork_runtime.ai_connections c on c.id = r.connection_id
-			 join shiftwork_agent.agents a on a.id = r.agent_id and a.company_id = r.company_id
-			 join shiftwork_company.companies comp on comp.id = r.company_id and comp.emergency_paused_at is null
-			 join shiftwork_agent.agent_schedules schedule on schedule.agent_id = a.id
+	@Override
+	public List<ServerRunClaim> claimServerRuns(int limit, boolean localCodex, boolean cloudSiwc, boolean serverApiKey) {
+		return claimServerRuns(limit, localCodex, localCodex, cloudSiwc, serverApiKey);
+	}
+
+	private Optional<ServerRunClaim> claimOneServerRun(boolean localChatGpt, boolean localCli, boolean cloudSiwc,
+		boolean serverApiKey, java.util.Set<UUID> saturatedCompanies) {
+		UUID[] excluded = saturatedCompanies.toArray(UUID[]::new);
+		var candidates = db.fetch("""
+			select r.id, r.company_id, r.task_id
+			  from shiftwork_work.task_runs r
+			  join shiftwork_runtime.ai_connections c on c.id = r.connection_id
+			  join shiftwork_agent.agents a on a.id = r.agent_id and a.company_id = r.company_id
+			  join shiftwork_company.companies comp on comp.id = r.company_id and comp.emergency_paused_at is null
+			  join shiftwork_agent.agent_schedules schedule on schedule.agent_id = a.id
 			 where r.status = 'QUEUED' and not r.cancel_requested
-			   and ((? and r.auth_kind in ('LOCAL_CHATGPT_SUBSCRIPTION', 'LOCAL_CLAUDE_SUBSCRIPTION', 'LOCAL_ANTIGRAVITY_SUBSCRIPTION') and r.runner_id is null and c.bound_runner_id is null)
+			   and not (r.company_id = any(cast(? as uuid[])))
+			   and ((? and r.auth_kind = 'LOCAL_CHATGPT_SUBSCRIPTION' and r.runner_id is null and c.bound_runner_id is null)
+			     or (? and r.auth_kind in ('LOCAL_CLAUDE_SUBSCRIPTION', 'LOCAL_ANTIGRAVITY_SUBSCRIPTION') and r.runner_id is null and c.bound_runner_id is null)
 			     or (? and r.auth_kind = 'CLOUD_SIWC_OAUTH')
 			     or (? and r.auth_kind = 'SERVER_API_KEY'))
 			   and ((c.scope = 'USER_PERSONAL' and c.owner_user_id = r.target_user_id)
@@ -337,7 +424,8 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			   and (c.health <> 'RATE_LIMITED' or c.rate_limit_reset_at <= clock_timestamp())
 			   and a.status = 'ACTIVE' and a.responsible_user_id = r.target_user_id
 			   and (select count(*) from shiftwork_work.task_runs active
-			          where active.agent_id = a.id and active.status = 'RUNNING') < schedule.max_concurrent_runs
+			          where active.agent_id = a.id
+			            and (active.status = 'RUNNING' or (active.status = 'AWAITING_APPROVAL' and active.acp_approval_in_place))) < schedule.max_concurrent_runs
 			   and r.packet_payload is not null
 			   and ((r.trigger_kind = 'TEST' and r.task_id is null)
 			     or (r.trigger_kind in ('CHAT', 'HANDOFF') and r.task_id is null and r.chat_thread_id is not null)
@@ -346,21 +434,118 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			        where t.id = r.task_id and t.company_id = r.company_id and t.active_run_id = r.id
 			          and t.status not in ('DONE', 'CANCELLED')))
 			 order by r.created_at, r.id
-			 limit 1 for update of a, r, c skip locked
-			), claimed as (
-			 update shiftwork_work.task_runs r
-			    set status = 'RUNNING', started_at = clock_timestamp(), failure_kind = null,
-			        server_claim_id = gen_random_uuid(),
-			        lease_expires_at = clock_timestamp() + interval '60 seconds'
-			   from eligible e where r.id = e.id
-			 returning r.id, r.company_id, r.task_id, r.connection_id, r.target_user_id, r.packet_payload, r.server_claim_id
-			)
-			select id, company_id, task_id, connection_id, target_user_id, packet_payload, server_claim_id from claimed
-			""", localCodex, cloudSiwc, serverApiKey).map(row -> new ServerRunClaim(
-			row.get(0, UUID.class), row.get(1, UUID.class), row.get(2, UUID.class),
-			row.get(3, UUID.class), row.get(4, UUID.class),
-			json.readValue(row.get(5, JSONB.class).data(), RunnerProtocol.RunPayload.class),
-			row.get(6, UUID.class)));
+			 limit 16
+			""", excluded, localChatGpt, localCli, cloudSiwc, serverApiKey);
+		if (candidates.isEmpty()) return null;
+		for (Record candidate : candidates) {
+			UUID candidateId = candidate.get(0, UUID.class);
+			UUID companyId = candidate.get(1, UUID.class);
+			UUID candidateTaskId = candidate.get(2, UUID.class);
+			if (saturatedCompanies.contains(companyId)) continue;
+			String defaultBranch = acquireCompanySlotOrMarkWaiting(companyId);
+			if (defaultBranch == null) {
+				saturatedCompanies.add(companyId);
+				continue;
+			}
+			if (candidateTaskId != null) {
+				lockTask(companyId, candidateTaskId);
+			}
+			var claimed = db.fetchOptional("""
+				with eligible as (
+				 select r.id, r.created_at
+				 from shiftwork_work.task_runs r
+				 join shiftwork_runtime.ai_connections c on c.id = r.connection_id
+				 join shiftwork_agent.agents a on a.id = r.agent_id and a.company_id = r.company_id
+				 join shiftwork_company.companies comp on comp.id = r.company_id and comp.emergency_paused_at is null
+				 join shiftwork_agent.agent_schedules schedule on schedule.agent_id = a.id
+				 where r.id = ? and r.status = 'QUEUED' and not r.cancel_requested
+				   and ((? and r.auth_kind = 'LOCAL_CHATGPT_SUBSCRIPTION' and r.runner_id is null and c.bound_runner_id is null)
+				     or (? and r.auth_kind in ('LOCAL_CLAUDE_SUBSCRIPTION', 'LOCAL_ANTIGRAVITY_SUBSCRIPTION') and r.runner_id is null and c.bound_runner_id is null)
+				     or (? and r.auth_kind = 'CLOUD_SIWC_OAUTH')
+				     or (? and r.auth_kind = 'SERVER_API_KEY'))
+				   and ((c.scope = 'USER_PERSONAL' and c.owner_user_id = r.target_user_id)
+				     or (c.scope = 'COMPANY_SHARED_ORG_API' and c.company_id = r.company_id))
+				   and c.provider = r.provider and c.auth_kind = r.auth_kind
+				   and c.health not in ('NEEDS_REAUTH', 'DISABLED')
+				   and (c.health <> 'RATE_LIMITED' or c.rate_limit_reset_at <= clock_timestamp())
+				   and a.status = 'ACTIVE' and a.responsible_user_id = r.target_user_id
+				   and (select count(*) from shiftwork_work.task_runs active
+				          where active.agent_id = a.id
+				            and (active.status = 'RUNNING' or (active.status = 'AWAITING_APPROVAL' and active.acp_approval_in_place))) < schedule.max_concurrent_runs
+				   and r.packet_payload is not null
+				   and ((r.trigger_kind = 'TEST' and r.task_id is null)
+				     or (r.trigger_kind in ('CHAT', 'HANDOFF') and r.task_id is null and r.chat_thread_id is not null)
+				     or exists (
+				       select 1 from shiftwork_work.tasks t
+				        where t.id = r.task_id and t.company_id = r.company_id and t.active_run_id = r.id
+				          and t.status not in ('DONE', 'CANCELLED')))
+				 limit 1 for update of a, r, c skip locked
+				), claimed as (
+				 update shiftwork_work.task_runs r
+				    set status = 'RUNNING', started_at = clock_timestamp(), failure_kind = null,
+				        server_claim_id = gen_random_uuid(),
+				        workspace_state = 'PROVISIONING',
+				        base_branch = ?,
+				        run_branch = 'shiftwork/run/' || r.id::text,
+				        worktree_key = 'workspaces/' || r.company_id::text || '/worktrees/' || r.id::text,
+				        workspace_slot_acquired_at = clock_timestamp(),
+				        lease_expires_at = clock_timestamp() + interval '60 seconds'
+				   from eligible e where r.id = e.id
+				 returning r.id, r.company_id, r.task_id, r.connection_id, r.target_user_id, r.packet_payload, r.server_claim_id, r.agent_id
+				)
+				select id, company_id, task_id, connection_id, target_user_id, packet_payload, server_claim_id, agent_id from claimed
+				""", candidateId, localChatGpt, localCli, cloudSiwc, serverApiKey, defaultBranch);
+			if (claimed.isPresent()) {
+				Record row = claimed.get();
+				UUID runId = row.get(0, UUID.class);
+				UUID taskId = row.get(2, UUID.class);
+				UUID agentId = row.get(7, UUID.class);
+				if (taskId != null) {
+					TaskActivitySql.recordRunLifecycle(db, json, companyId, taskId, agentId, runId,
+						TaskActivityActorType.SYSTEM, null, "run.started", List.of(),
+						"Started run #" + runId.toString().substring(0, 8),
+						java.util.Map.of("runId", runId.toString(), "status", "RUNNING"));
+				}
+				return Optional.of(new ServerRunClaim(
+					runId, row.get(1, UUID.class), taskId,
+					row.get(3, UUID.class), row.get(4, UUID.class),
+					json.readValue(row.get(5, JSONB.class).data(), RunnerProtocol.RunPayload.class),
+					row.get(6, UUID.class)));
+			}
+		}
+		return Optional.empty();
+	}
+
+	private String acquireCompanySlotOrMarkWaiting(UUID companyId) {
+		db.execute("""
+			insert into shiftwork_company.company_workspaces (company_id, storage_key)
+			values (?, ?)
+			on conflict (company_id) do nothing
+			""", companyId, "workspaces/" + companyId + "/repo");
+		var row = db.fetchSingle("""
+			select default_branch, max_concurrent_runs
+			  from shiftwork_company.company_workspaces
+			 where company_id = ?
+			 for update
+			""", companyId);
+		String defaultBranch = row.get(0, String.class);
+		int maxConcurrent = row.get(1, int.class);
+		int active = db.fetchSingle("""
+			select count(*) from shiftwork_work.task_runs
+			 where company_id = ?
+			   and (status = 'RUNNING' or (status = 'AWAITING_APPROVAL' and acp_approval_in_place))
+			""", companyId).get(0, int.class);
+		if (active >= maxConcurrent) {
+			db.execute("""
+				update shiftwork_work.task_runs
+				   set workspace_state = 'WAITING_SLOT'
+				 where company_id = ?
+				   and status in ('QUEUED', 'AWAITING_LOCAL_RUNNER')
+				   and (workspace_state is null or workspace_state = 'PENDING')
+				""", companyId);
+			return null;
+		}
+		return defaultBranch;
 	}
 
 	@Override
@@ -410,6 +595,11 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			     set status = 'TIMED_OUT',
 			         failure_kind = 'RETRYABLE_TRANSIENT',
 			         failure_message = coalesce(nullif(r.failure_message, ''), 'Server execution lease expired'),
+			         workspace_state = case
+			             when r.workspace_state is null and r.run_branch is null then null
+			             when r.workspace_state = 'FAILED' then 'FAILED'
+			             else 'PRUNED'
+			         end,
 			         finished_at = clock_timestamp(),
 			         lease_expires_at = null,
 			         server_claim_id = null
@@ -428,9 +618,20 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			)
 			select id, company_id, agent_id, task_id, failure_message from failed
 			""", batch);
-		return reaped.map(row -> new ReapedServerRun(
-			row.get(0, UUID.class), row.get(1, UUID.class), row.get(2, UUID.class),
-			row.get(3, UUID.class), row.get(4, String.class)));
+		return reaped.map(row -> {
+			UUID runId = row.get(0, UUID.class);
+			UUID companyId = row.get(1, UUID.class);
+			UUID agentId = row.get(2, UUID.class);
+			UUID taskId = row.get(3, UUID.class);
+			String failureMessage = row.get(4, String.class);
+			if (taskId != null) {
+				TaskActivitySql.recordRunLifecycle(db, json, companyId, taskId, agentId, runId,
+					TaskActivityActorType.SYSTEM, null, "run.timed_out", List.of(),
+					"Run #" + runId.toString().substring(0, 8) + " timed out",
+					java.util.Map.of("runId", runId.toString(), "status", "TIMED_OUT"));
+			}
+			return new ReapedServerRun(runId, companyId, agentId, taskId, failureMessage);
+		});
 	}
 
 	@Override
@@ -524,6 +725,12 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			       end,
 			       input_tokens = ?, cached_input_tokens = ?, output_tokens = ?,
 			       billing_model = coalesce(?, billing_model), estimated_cost_usd = null,
+			       workspace_state = case
+			           when workspace_state is null and run_branch is null then null
+			           when workspace_state = 'FAILED' then 'FAILED'
+			           when (case when cancel_requested and ? = 'SUCCEEDED' then 'CANCELLED' else ? end) = 'SUCCEEDED' then 'COMPLETED_UNMERGED'
+			           else 'PRUNED'
+			       end,
 			       finished_at = clock_timestamp(), lease_expires_at = null, server_claim_id = null
 			 where id = ? and status = 'RUNNING'
 			   and (cast(? as uuid) is null or (runner_id is null and server_claim_id = cast(? as uuid)))
@@ -535,7 +742,9 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			requestedStatus, result.output(),
 			requestedStatus, requestedStatus, result.message(), result.message(),
 			result.inputTokens(), result.cachedInputTokens(), result.outputTokens(),
-			billingModel == null ? null : billingModel.name(), run,
+			billingModel == null ? null : billingModel.name(),
+			requestedStatus, requestedStatus,
+			run,
 			expectedServerClaimId, expectedServerClaimId);
 		if (updated.isEmpty()) {
 			return Optional.empty();
@@ -561,10 +770,30 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			""", companyId, runAgentId, run, run + ":1", effectiveBilling.name(),
 			effectiveProvider.name(), effectiveModel,
 			result.inputTokens(), result.cachedInputTokens(), result.outputTokens(), estimatedCost);
-		if (taskId != null) db.execute("""
-			update shiftwork_work.tasks set active_run_id = null, updated_at = now()
-			 where id = ? and company_id = ? and active_run_id = ?
-			""", taskId, companyId, run);
+		if (taskId != null) {
+			db.execute("""
+				update shiftwork_work.tasks set active_run_id = null, updated_at = clock_timestamp()
+				 where id = ? and company_id = ? and active_run_id = ?
+				""", taskId, companyId, run);
+			String actionCode = switch (effectiveStatus) {
+				case SUCCEEDED -> "run.completed";
+				case CANCELLED -> "run.cancelled";
+				case TIMED_OUT -> "run.timed_out";
+				default -> "run.failed";
+			};
+			TaskActivityActorType actorType = (effectiveStatus == RunStatus.SUCCEEDED || effectiveStatus == RunStatus.FAILED)
+				? TaskActivityActorType.AGENT : TaskActivityActorType.SYSTEM;
+			String shortId = run.toString().substring(0, 8);
+			String summary = switch (effectiveStatus) {
+				case SUCCEEDED -> "Run #" + shortId + " succeeded";
+				case CANCELLED -> "Run #" + shortId + " cancelled";
+				case TIMED_OUT -> "Run #" + shortId + " timed out";
+				default -> "Run #" + shortId + " failed";
+			};
+			TaskActivitySql.recordRunLifecycle(db, json, companyId, taskId, runAgentId, run,
+				actorType, null, actionCode, List.of(), summary,
+				java.util.Map.of("runId", run.toString(), "status", effectiveStatus.name()));
+		}
 		if (effectiveStatus != RunStatus.CANCELLED && result.failureKind() == RunFailureKind.AUTH_EXPIRED) {
 			db.execute("""
 				update shiftwork_runtime.ai_connections c
@@ -590,39 +819,95 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 
 	@Override
 	public TaskRun insert(Start s) {
+		String initialWorkspaceState = s.authKind() == ConnectionAuthKind.MANUAL_HANDOFF ? null : "PENDING";
 		db.execute("""
 			insert into shiftwork_work.task_runs(id, company_id, task_id, agent_id, requested_by_user_id, target_user_id,
 			 connection_id, runner_id, provider, auth_kind, billing_model, status, failure_kind, trigger_kind, model_id,
 			 packet_payload, created_at, requested_connection_id, scheduled_for,
-			 chat_thread_id, chat_message_id, parent_run_id, trace_id, hop_depth)
+			 chat_thread_id, chat_message_id, parent_run_id, trace_id, hop_depth, workspace_state, task_contract_version)
 			values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, cast(? as jsonb), cast(? as timestamptz), ?, cast(? as timestamptz),
-			 ?, ?, ?, ?, ?)
+			 ?, ?, ?, ?, ?,
+			 case
+			   when cast(? as text) is null then null
+			   when (select count(*) from shiftwork_work.task_runs active where active.company_id = ? and active.status = 'RUNNING')
+			        >= coalesce((select max_concurrent_runs from shiftwork_company.company_workspaces where company_id = ?), 3)
+			   then 'WAITING_SLOT'
+			   else cast(? as text)
+			 end, ?)
 			""", s.id(), s.companyId(), s.taskId(), s.agentId(), s.userId(), s.targetUserId(), s.connectionId(),
 			s.runnerId(), s.provider().name(), s.authKind().name(), s.billingModel().name(), s.status().name(),
 			s.failureKind() == null ? null : s.failureKind().name(), s.trigger().name(), s.modelId(),
 			s.manualPacket() != null ? json.writeValueAsString(s.manualPacket()) :
 				s.localPayload() == null ? null : json.writeValueAsString(s.localPayload()), s.createdAt(), s.requestedConnectionId(), s.scheduledFor(),
-			s.chatThreadId(), s.chatMessageId(), s.parentRunId(), s.traceId(), s.hopDepth());
+			s.chatThreadId(), s.chatMessageId(), s.parentRunId(), s.traceId(), s.hopDepth(),
+			initialWorkspaceState, s.companyId(), s.companyId(), initialWorkspaceState, s.taskContractVersion());
 		if (s.taskId() == null) return find(s.companyId(), s.id()).orElseThrow();
 		int claimed = db.execute("""
-			update shiftwork_work.tasks set active_run_id = ?, updated_at = now()
+			update shiftwork_work.tasks set active_run_id = ?, updated_at = clock_timestamp()
 			 where company_id = ? and id = ? and active_run_id is null
 			""", s.id(), s.companyId(), s.taskId());
 		if (claimed != 1) throw new IllegalStateException("Locked task could not be claimed");
+		String shortId = s.id().toString().substring(0, 8);
+		TaskActivityActorType actorType = s.userId() != null ? TaskActivityActorType.USER : TaskActivityActorType.SYSTEM;
+		String summary = s.trigger() == RunTrigger.SCHEDULED
+			? "Scheduled run #" + shortId
+			: "Created run #" + shortId;
+		java.util.Map<String, Object> meta = new java.util.LinkedHashMap<>();
+		meta.put("runId", s.id().toString());
+		meta.put("status", s.status().name());
+		if (s.taskContractVersion() != null) meta.put("contractVersion", s.taskContractVersion());
+		TaskActivitySql.recordRunLifecycle(db, json, s.companyId(), s.taskId(), s.agentId(), s.id(),
+			actorType, s.userId(), "run.created", List.of(), summary, meta);
 		return find(s.companyId(), s.id()).orElseThrow();
 	}
 
 	@Override
 	public boolean submit(UUID company, UUID run, UUID task, String output, String summary, boolean done) {
+		var runInfo = db.fetchOptional("""
+			select r.agent_id, t.status
+			  from shiftwork_work.task_runs r
+			  join shiftwork_work.tasks t on t.id = r.task_id and t.company_id = r.company_id
+			 where r.company_id = ? and r.id = ? and r.task_id = ? and r.status = 'AWAITING_MANUAL'
+			""", company, run, task);
+		if (runInfo.isEmpty()) return false;
+		UUID agentId = runInfo.get().get(0, UUID.class);
+		TaskStatus oldStatus = runInfo.get().get(1, TaskStatus.class);
+		TaskStatus nextStatus = done ? TaskStatus.DONE : TaskStatus.IN_REVIEW;
 		int changed = db.execute("""
-			update shiftwork_work.task_runs set output_text = ?, summary = ?, status = 'SUCCEEDED', finished_at = now()
+			update shiftwork_work.task_runs set output_text = ?, summary = ?, status = 'SUCCEEDED', finished_at = clock_timestamp()
 			 where company_id = ? and id = ? and status = 'AWAITING_MANUAL'
 			""", output, summary, company, run);
 		if (changed == 0) return false;
 		db.execute("""
-			update shiftwork_work.tasks set active_run_id = null, status = ?, updated_at = now()
+			update shiftwork_work.tasks
+			   set active_run_id = null,
+			       status = ?,
+			       waiting_on_type = null,
+			       waiting_on_user_id = null,
+			       waiting_on_agent_id = null,
+			       blocked_reason = null,
+			       unblock_descriptor = null,
+			       blocked_transition_at = null,
+			       blocked_owner_notified_at = null,
+			       completed_at = case when ? then coalesce(completed_at, clock_timestamp()) else null end,
+			       cancelled_at = null,
+			       version = version + 1,
+			       updated_at = clock_timestamp()
 			 where company_id = ? and id = ? and active_run_id = ?
-			""", done ? "DONE" : "IN_REVIEW", company, task, run);
+			""", nextStatus.name(), done, company, task, run);
+		String shortId = run.toString().substring(0, 8);
+		TaskActivitySql.recordRunLifecycle(db, json, company, task, agentId, run,
+			TaskActivityActorType.USER, null, "run.completed", List.of(),
+			"Submitted manual handoff result for run #" + shortId,
+			java.util.Map.of("runId", run.toString(), "status", "SUCCEEDED"));
+		if (oldStatus != nextStatus) {
+			TaskActivitySql.record(db, json, company, task, TaskActivityActorType.USER, null, null, "Owner",
+				run, "task.status_changed", TaskActivityCategory.CHANGES,
+				List.of(new TaskModels.TaskActivityChange("status", oldStatus.name(), nextStatus.name(),
+					oldStatus.name(), nextStatus.name())),
+				"Changed status from " + oldStatus.name() + " to " + nextStatus.name(),
+				java.util.Map.of("runId", run.toString()));
+		}
 		return true;
 	}
 
@@ -734,17 +1019,206 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			update shiftwork_work.task_runs
 			   set cancel_requested = true, status = 'CANCELLED', failure_kind = 'CANCELLED',
 			       failure_message = coalesce(nullif(failure_message, ''), ?),
+			       workspace_state = case when workspace_state is not null or run_branch is not null then 'PRUNED' else null end,
+			       workspace_cleaned_at = case when workspace_state is not null or run_branch is not null then clock_timestamp() else null end,
 			       finished_at = clock_timestamp(), lease_expires_at = null
 			 where company_id = ? and id = ?
 			   and status in ('QUEUED', 'QUEUED_NO_CONNECTION', 'AWAITING_LOCAL_RUNNER', 'AWAITING_MANUAL', 'AWAITING_APPROVAL')
 			""", effectiveReason, company, runId);
 		if (taskId != null) {
 			db.execute("""
-				update shiftwork_work.tasks set active_run_id = null, updated_at = now()
+				update shiftwork_work.tasks set active_run_id = null, updated_at = clock_timestamp()
 				 where id = ? and company_id = ? and active_run_id = ?
 				""", taskId, company, runId);
+			TaskActivitySql.recordRunLifecycle(db, json, company, taskId, agentId, runId,
+				TaskActivityActorType.SYSTEM, null, "run.cancelled", List.of(),
+				"Cancelled run #" + runId.toString().substring(0, 8),
+				java.util.Map.of("runId", runId.toString(), "status", "CANCELLED"));
 		}
 		return new CancelOutcome(runId, company, taskId, agentId, chatThreadId, RunStatus.CANCELLED, true, false, effectiveReason);
+	}
+
+	@Override
+	public void markRunWorkspaceProvisioned(UUID runId, String baseBranch, String baseCommitSha, String runBranch,
+		String worktreeKey) {
+		db.execute("""
+			update shiftwork_work.task_runs
+			   set workspace_state = 'READY',
+			       base_branch = coalesce(?, base_branch),
+			       base_commit_sha = ?,
+			       run_branch = coalesce(?, run_branch),
+			       worktree_key = coalesce(?, worktree_key)
+			 where id = ?
+			""", baseBranch, baseCommitSha, runBranch, worktreeKey, runId);
+	}
+
+	@Override
+	public void markRunWorkspaceCompleted(UUID runId, RunWorkspaceState state, String headCommitSha, Instant cleanedAt) {
+		db.execute("""
+			update shiftwork_work.task_runs
+			   set workspace_state = ?,
+			       workspace_head_sha = coalesce(?, workspace_head_sha),
+			       workspace_cleaned_at = coalesce(cast(? as timestamptz), workspace_cleaned_at)
+			 where id = ?
+			""", state.name(), headCommitSha, cleanedAt, runId);
+	}
+
+	@Override
+	public void markRunWorkspaceFailed(UUID runId, String reason) {
+		db.execute("""
+			update shiftwork_work.task_runs
+			   set workspace_state = 'FAILED',
+			       failure_message = coalesce(nullif(failure_message, ''), ?)
+			 where id = ?
+			""", reason, runId);
+	}
+
+	@Override
+	public Optional<RunWorkspaceMetadata> findWorkspaceMetadata(UUID companyId, UUID runId) {
+		return db.fetchOptional("""
+			select id, company_id, task_id, agent_id, base_branch, base_commit_sha,
+			       run_branch, workspace_head_sha, workspace_state
+			  from shiftwork_work.task_runs
+			 where company_id = ? and id = ?
+			""", companyId, runId).map(r -> new RunWorkspaceMetadata(
+			r.get("id", UUID.class),
+			r.get("company_id", UUID.class),
+			r.get("task_id", UUID.class),
+			r.get("agent_id", UUID.class),
+			r.get("base_branch", String.class),
+			r.get("base_commit_sha", String.class),
+			r.get("run_branch", String.class),
+			r.get("workspace_head_sha", String.class),
+			r.get("workspace_state", RunWorkspaceState.class)));
+	}
+
+	@Override
+	public void markRunWorkspaceMerged(UUID companyId, UUID runId, String mergeCommitSha) {
+		db.execute("""
+			update shiftwork_work.task_runs
+			   set workspace_state = 'MERGED',
+			       workspace_head_sha = coalesce(?, workspace_head_sha),
+			       workspace_cleaned_at = coalesce(workspace_cleaned_at, clock_timestamp())
+			 where company_id = ? and id = ?
+			""", mergeCommitSha, companyId, runId);
+	}
+
+	@Override
+	public Optional<ActiveTaskRunInfo> findActiveRunForTask(UUID companyId, UUID taskId) {
+		return db.fetchOptional("""
+			select r.id, r.agent_id, r.status, r.auth_kind
+			  from shiftwork_work.tasks t
+			  join shiftwork_work.task_runs r on r.id = t.active_run_id and r.company_id = t.company_id
+			 where t.company_id = ? and t.id = ?
+			   and r.status in ('QUEUED', 'QUEUED_NO_CONNECTION', 'AWAITING_LOCAL_RUNNER', 'AWAITING_MANUAL', 'RUNNING', 'AWAITING_APPROVAL')
+			""", companyId, taskId).map(r -> new ActiveTaskRunInfo(
+			r.get(0, UUID.class), r.get(1, UUID.class), r.get(2, RunStatus.class), r.get(3, ConnectionAuthKind.class)));
+	}
+
+	@Override
+	public Optional<UUID> appendContextToQueuedTaskRun(UUID companyId, UUID taskId, UUID agentId,
+		String heading, String extraText) {
+		if (extraText == null || extraText.isBlank()) return Optional.empty();
+		var rowOpt = db.fetchOptional("""
+			select r.id, r.auth_kind, r.packet_payload
+			  from shiftwork_work.tasks t
+			  join shiftwork_work.task_runs r on r.id = t.active_run_id and r.company_id = t.company_id
+			 where t.company_id = ? and t.id = ?
+			   and (cast(? as uuid) is null or r.agent_id = ?)
+			   and r.status in ('QUEUED', 'QUEUED_NO_CONNECTION', 'AWAITING_LOCAL_RUNNER', 'AWAITING_MANUAL', 'AWAITING_APPROVAL')
+			   and r.packet_payload is not null
+			 for update of r
+			""", companyId, taskId, agentId, agentId);
+		if (rowOpt.isEmpty()) return Optional.empty();
+		Record row = rowOpt.get();
+		UUID runId = row.get(0, UUID.class);
+		ConnectionAuthKind authKind = row.get(1, ConnectionAuthKind.class);
+		JSONB payloadJson = row.get(2, JSONB.class);
+		if (payloadJson == null || payloadJson.data() == null) return Optional.empty();
+		String addition = "\n\n## " + (heading == null || heading.isBlank() ? "Task Update" : heading.strip())
+			+ "\n\n" + extraText.strip();
+		String updatedJson;
+		if (authKind == ConnectionAuthKind.MANUAL_HANDOFF) {
+			var packet = json.readValue(payloadJson.data(), TaskRun.ManualPacket.class);
+			var nextPacket = new TaskRun.ManualPacket(packet.runId(), packet.taskId(), packet.issueKey(),
+				packet.agentName(), (packet.packetMarkdown() == null ? "" : packet.packetMarkdown()) + addition,
+				packet.contextDocTitles(), packet.acceptanceChecklist(), packet.createdAt());
+			updatedJson = json.writeValueAsString(nextPacket);
+		} else {
+			var payload = json.readValue(payloadJson.data(), RunnerProtocol.RunPayload.class);
+			var nextPayload = new RunnerProtocol.RunPayload(payload.runId(), payload.companyId(), payload.agentId(),
+				payload.taskId(), payload.taskKey(), payload.title(), payload.compiledInstructions(),
+				(payload.promptBody() == null ? "" : payload.promptBody()) + addition,
+				payload.provider(), payload.authKind(), payload.model(), payload.thinkingEffort(),
+				payload.webSearchEnabled(), payload.timeoutSec(), payload.graceSec(), payload.workspace(), payload.acp());
+			updatedJson = json.writeValueAsString(nextPayload);
+		}
+		db.execute("""
+			update shiftwork_work.task_runs
+			   set packet_payload = cast(? as jsonb)
+			 where company_id = ? and id = ?
+			""", updatedJson, companyId, runId);
+		return Optional.of(runId);
+	}
+
+	@Override
+	public boolean hasCompanyAccessForRunner(UUID companyId, UUID ownerUserId) {
+		return Boolean.TRUE.equals(db.fetchOptional("""
+			select exists(
+			  select 1 from shiftwork_company.company_memberships
+			   where company_id = ? and user_id = ? and role = 'OWNER'
+			)
+			""", companyId, ownerUserId).map(r -> r.get(0, Boolean.class)).orElse(false));
+	}
+
+	@Override
+	public void updateAcpMetadata(UUID runId, String engineId, String sessionId, AcpModels.RuntimePhase phase) {
+		db.execute("""
+			update shiftwork_work.task_runs
+			   set acp_engine_id = coalesce(?, acp_engine_id),
+			       acp_session_id = coalesce(?, acp_session_id),
+			       runtime_phase = coalesce(?, runtime_phase)
+			 where id = ?
+			""", engineId, sessionId, phase == null ? null : phase.name(), runId);
+	}
+
+	@Override
+	public boolean pauseRunForApproval(UUID companyId, UUID runId, UUID approvalId, boolean inPlace) {
+		return db.execute("""
+			update shiftwork_work.task_runs
+			   set status = 'AWAITING_APPROVAL',
+			       runtime_phase = 'AWAITING_APPROVAL',
+			       pending_approval_id = ?,
+			       acp_approval_in_place = ?
+			 where company_id = ? and id = ? and status = 'RUNNING'
+			""", approvalId, inPlace, companyId, runId) == 1;
+	}
+
+	@Override
+	public Optional<String> findAcpSessionId(UUID runId) {
+		return db.fetchOptional("select acp_session_id from shiftwork_work.task_runs where id = ?", runId)
+			.map(r -> r.get(0, String.class));
+	}
+
+	@Override
+	public int nextServerStatusSequence(UUID runId) {
+		return db.fetchSingle("""
+			select greatest(coalesce(max(sequence), 999999999) + 1, 1000000000)
+			  from shiftwork_work.run_events
+			 where run_id = ?
+			""", runId).get(0, int.class);
+	}
+
+	@Override
+	public void recordLateUsage(UUID runId, Long inputTokens, Long cachedInputTokens, Long outputTokens) {
+		if (inputTokens == null && outputTokens == null) return;
+		db.execute("""
+			update shiftwork_work.task_runs
+			   set input_tokens = coalesce(input_tokens, ?),
+			       cached_input_tokens = coalesce(cached_input_tokens, ?),
+			       output_tokens = coalesce(output_tokens, ?)
+			 where id = ? and status = 'CANCELLED'
+			""", inputTokens, cachedInputTokens, outputTokens, runId);
 	}
 
 	private TaskRun row(Record r) {
@@ -759,12 +1233,27 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			r.get("billing_model", BillingModel.class), r.get("provider", ProviderKind.class), r.get("model_id", String.class),
 			r.get("input_tokens", Long.class), r.get("cached_input_tokens", Long.class), r.get("output_tokens", Long.class),
 			r.get("estimated_cost_usd", java.math.BigDecimal.class));
+		RunWorkspaceState wsState = r.get("workspace_state", RunWorkspaceState.class);
+		String runBranch = r.get("run_branch", String.class);
+		RunWorkspaceInfo workspaceInfo = (wsState == null && runBranch == null) ? null : new RunWorkspaceInfo(
+			wsState,
+			WorkspaceMode.SHIFTWORK_MANAGED,
+			r.get("base_branch", String.class),
+			r.get("base_commit_sha", String.class),
+			runBranch,
+			r.get("workspace_head_sha", String.class),
+			r.get("workspace_slot_acquired_at", Instant.class),
+			r.get("workspace_cleaned_at", Instant.class)
+		);
 		return new TaskRun(id, id.toString().substring(0, 8), r.get("company_id", UUID.class), r.get("task_id", UUID.class),
 			r.get("task_key", String.class), r.get("agent_id", UUID.class), r.get("agent_name", String.class),
 			r.get("trigger_kind", RunTrigger.class), status, cancelRequested, r.get("failure_kind", RunFailureKind.class),
 			r.get("failure_message", String.class), r.get("connection_label", String.class), r.get("credential_label", String.class),
 			r.get("runner_name", String.class), started == null || finished == null ? null : Duration.between(started, finished).toMillis(),
 			usage, r.get("output_text", String.class), packet == null || auth != ConnectionAuthKind.MANUAL_HANDOFF ? null :
-				json.readValue(packet.data(), TaskRun.ManualPacket.class), started, finished, r.get("created_at", Instant.class));
+				json.readValue(packet.data(), TaskRun.ManualPacket.class), started, finished, r.get("created_at", Instant.class),
+			workspaceInfo, auth, r.get("task_contract_version", Integer.class),
+			r.get("acp_engine_id", String.class), r.get("acp_session_id", String.class),
+			r.get("runtime_phase", AcpModels.RuntimePhase.class), r.get("pending_approval_id", UUID.class));
 	}
 }

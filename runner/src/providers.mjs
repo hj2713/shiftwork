@@ -1,7 +1,9 @@
-import { spawn, spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { createRunSandbox, extractSafeBaseEnv } from './sandbox.mjs'
+import { resolveAcpCommand, resolveInstalledBinary } from './acp-engines.mjs'
+import { runAcpSession } from './acp-host.mjs'
 
 const keys = { OPENAI: 'OPENAI_API_KEY', ANTHROPIC: 'ANTHROPIC_API_KEY', GEMINI: 'GEMINI_API_KEY' }
 const maximumBody = 2 * 1024 * 1024
@@ -16,9 +18,12 @@ class ProviderFailure extends Error {
 }
 
 export function codexEnvironment(env) {
-  const allowed = ['PATH', 'HOME', 'USERPROFILE', 'CODEX_HOME', 'TMPDIR', 'TEMP', 'TMP',
-    'LANG', 'LC_ALL', 'SYSTEMROOT', 'SystemRoot', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA']
-  return Object.fromEntries(allowed.filter(key => env[key] !== undefined).map(key => [key, env[key]]))
+  const safe = extractSafeBaseEnv(env)
+  for (const key of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
+    'XDG_CACHE_HOME', 'TMPDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA']) {
+    if (env[key] !== undefined) safe[key] = env[key]
+  }
+  return safe
 }
 
 export function codexCredentialArgs(env) {
@@ -27,17 +32,74 @@ export function codexCredentialArgs(env) {
     : []
 }
 
-export function detectProviders(env = process.env, inspectCodex = spawnSync) {
-  const detectedProviders = Object.keys(keys).filter(provider => !!env[keys[provider]]?.trim())
+function hasAnyOpenAiKey(env) {
+  return Boolean(env.OPENAI_API_KEY?.trim() || env.CODEX_API_KEY?.trim())
+}
+
+function addUnique(list, value) {
+  if (value && !list.includes(value)) list.push(value)
+}
+
+export function detectProviders(env = process.env, inspectCli = spawnSync) {
+  const detectedProviders = Object.keys(keys).filter(provider =>
+    provider === 'OPENAI' ? hasAnyOpenAiKey(env) : Boolean(env[keys[provider]]?.trim()))
   const supportedAuthKinds = detectedProviders.length ? ['LOCAL_API_KEY'] : []
-  const status = inspectCodex('codex', ['login', ...codexCredentialArgs(env), 'status'], {
+  const engineIds = []
+
+  const codexStatus = inspectCli('codex', ['login', ...codexCredentialArgs(env), 'status'], {
     encoding: 'utf8', timeout: 4000, env: codexEnvironment(env), windowsHide: true,
   })
-  if (status.status === 0 && /logged in using chatgpt/i.test(status.stdout + '\n' + status.stderr)) {
-    if (!detectedProviders.includes('OPENAI')) detectedProviders.push('OPENAI')
-    supportedAuthKinds.push('LOCAL_CHATGPT_SUBSCRIPTION')
+  if (codexStatus?.status === 0 && /logged in using chatgpt/i.test((codexStatus.stdout ?? '') + '\n' + (codexStatus.stderr ?? ''))) {
+    addUnique(detectedProviders, 'OPENAI')
+    addUnique(supportedAuthKinds, 'LOCAL_CHATGPT_SUBSCRIPTION')
   }
-  return { detectedProviders, supportedAuthKinds }
+
+  const claudeDir = env.CLAUDE_CONFIG_DIR || (env.HOME ? join(env.HOME, '.claude') : null)
+  const hasClaudeCredFile = Boolean(env.CLAUDE_CODE_OAUTH_TOKEN?.trim())
+    || Boolean(claudeDir && (existsSync(join(claudeDir, '.credentials.json')) || existsSync(join(claudeDir, 'credentials.json'))))
+  const claudeBin = resolveInstalledBinary('claude', env)
+  const claudeStatus = claudeBin
+    ? inspectCli('claude', ['auth', 'status'], {
+      encoding: 'utf8', timeout: 3000, env: codexEnvironment(env), windowsHide: true,
+    })
+    : null
+  const claudeOut = ((claudeStatus?.stdout ?? '') + '\n' + (claudeStatus?.stderr ?? '')).trim()
+  const claudeLoggedIn = hasClaudeCredFile
+    || (claudeStatus?.status === 0 && (!/logged out|not logged in|unauthenticated/i.test(claudeOut)))
+  if (claudeLoggedIn) {
+    addUnique(detectedProviders, 'ANTHROPIC')
+    addUnique(supportedAuthKinds, 'LOCAL_CLAUDE_SUBSCRIPTION')
+  }
+
+  const geminiDir = env.GEMINI_CLI_HOME || (env.HOME ? join(env.HOME, '.gemini') : null)
+  const agyDir = env.ANTIGRAVITY_CONFIG_DIR
+    || (env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, 'agy') : null)
+    || (env.HOME ? join(env.HOME, '.config', 'agy') : null)
+  const hasAntigravityCredFile = Boolean(geminiDir && existsSync(join(geminiDir, 'oauth_creds.json')))
+    || Boolean(agyDir && (existsSync(join(agyDir, 'auth.json')) || existsSync(join(agyDir, 'credentials.json'))))
+  const agyBin = resolveInstalledBinary('agy', env)
+  const geminiBin = resolveInstalledBinary('gemini', env)
+  const agyInstalled = agyBin
+    ? inspectCli('agy', ['--version'], {
+      encoding: 'utf8', timeout: 3000, env: codexEnvironment(env), windowsHide: true,
+    })?.status === 0
+    : false
+  const geminiInstalled = geminiBin
+    ? inspectCli('gemini', ['--version'], {
+      encoding: 'utf8', timeout: 3000, env: codexEnvironment(env), windowsHide: true,
+    })?.status === 0
+    : false
+  if (hasAntigravityCredFile && (agyInstalled || geminiInstalled || Boolean(geminiDir || agyDir))) {
+    addUnique(detectedProviders, 'GEMINI')
+    addUnique(supportedAuthKinds, 'LOCAL_ANTIGRAVITY_SUBSCRIPTION')
+  }
+
+  for (const [provider, engineId] of [['OPENAI', 'codex-acp'], ['ANTHROPIC', 'claude-agent-acp'], ['GEMINI', 'agy-acp']]) {
+    if (resolveAcpCommand({ provider, acp: { engineId } }, { env })) {
+      addUnique(engineIds, engineId)
+    }
+  }
+  return { detectedProviders, supportedAuthKinds, engineIds }
 }
 
 function redact(text, env) {
@@ -158,15 +220,20 @@ async function runApi(run, signal, env, call) {
   return request.result(await readJson(response))
 }
 
-async function runCodex(run, signal, env) {
-  const directory = await mkdtemp(join(tmpdir(), 'shiftwork-run-'))
+async function runCodex(run, signal, env, { cwd } = {}) {
+  const sandbox = await createRunSandbox({
+    authKind: run.authKind,
+    provider: run.provider,
+    sourceEnv: env,
+  })
+  const workDir = cwd || sandbox.workDir
   try {
     return await new Promise((resolve, reject) => {
       const args = ['exec', ...codexCredentialArgs(env), '--ignore-user-config', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
         '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'multi_agent',
         '-c', 'web_search="disabled"', '--json', '-']
       const child = spawn('codex', args, {
-        cwd: directory, env: codexEnvironment(env), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+        cwd: workDir, env: sandbox.env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
       })
       const chunks = []
       let received = 0
@@ -202,26 +269,47 @@ async function runCodex(run, signal, env) {
       child.stdin.end([run.compiledInstructions, run.title, run.promptBody].filter(Boolean).join('\n\n'))
     })
   } finally {
-    await rm(directory, { recursive: true, force: true })
+    await sandbox.cleanup()
   }
 }
 
-export async function executeRun(run, signal, { env = process.env, call = fetch, codex = runCodex, detect = detectProviders } = {}) {
+export async function executeRun(run, signal, {
+  env = process.env, call = fetch, codex = runCodex, detect = detectProviders,
+  cwd, client, onEvent, commandOverride, acp = true,
+} = {}) {
   try {
     let result
-    if (run.authKind === 'LOCAL_CHATGPT_SUBSCRIPTION' && run.provider === 'OPENAI') {
+    const useAcp = acp !== false && (commandOverride?.length || (run.acp?.engineId && resolveAcpCommand(run, { env })))
+    if (useAcp && (
+      ['LOCAL_API_KEY', 'LOCAL_CHATGPT_SUBSCRIPTION', 'LOCAL_CLAUDE_SUBSCRIPTION', 'LOCAL_ANTIGRAVITY_SUBSCRIPTION'].includes(run.authKind)
+    )) {
+      if (run.authKind === 'LOCAL_CHATGPT_SUBSCRIPTION' && run.provider === 'OPENAI' && codex === runCodex) {
+        if (!detect(env).supportedAuthKinds.includes('LOCAL_CHATGPT_SUBSCRIPTION')) {
+          throw new ProviderFailure('AUTH_EXPIRED', 'Sign into ChatGPT in the local Codex CLI before running this task.')
+        }
+      }
+      result = await runAcpSession(run, signal, { env, cwd, client, onEvent, commandOverride })
+    } else if (run.authKind === 'LOCAL_CHATGPT_SUBSCRIPTION' && run.provider === 'OPENAI') {
       if (!detect(env).supportedAuthKinds.includes('LOCAL_CHATGPT_SUBSCRIPTION')) {
         throw new ProviderFailure('AUTH_EXPIRED', 'Sign into ChatGPT in the local Codex CLI before running this task.')
       }
-      result = await codex(run, signal, env)
+      result = await codex(run, signal, env, { cwd })
     } else if (run.authKind === 'LOCAL_API_KEY') {
       result = await runApi(run, signal, env, call)
     } else {
       throw new ProviderFailure('CAPABILITY_UNSUPPORTED', 'This run requires a different execution mode.')
     }
     if (signal.aborted) throw signal.reason
+    if (result.terminalStatus === 'CANCELLED') {
+      return { terminalStatus: 'CANCELLED', failureKind: 'CANCELLED', streamed: Boolean(result.streamed) }
+    }
     if (!result.outputText?.trim()) throw new ProviderFailure('UNKNOWN', 'Provider finished without a text result.')
-    return { terminalStatus: 'SUCCEEDED', outputText: redact(result.outputText, env).slice(0, maximumOutput), usage: result.usage }
+    return {
+      terminalStatus: 'SUCCEEDED',
+      outputText: redact(result.outputText, env).slice(0, maximumOutput),
+      usage: result.usage,
+      streamed: Boolean(result.streamed),
+    }
   } catch (error) {
     if (signal.aborted) return signal.reason?.name === 'TimeoutError'
       ? { terminalStatus: 'TIMED_OUT', failureKind: 'RETRYABLE_TRANSIENT', failureMessage: 'The local run exceeded its time limit.' }

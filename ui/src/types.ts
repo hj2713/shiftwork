@@ -19,6 +19,30 @@ export type Company = {
   createdAt: string
 }
 
+export type WorkspaceMode = 'SHIFTWORK_MANAGED' | 'EXTERNAL_GITHUB'
+
+export type CompanyWorkspaceInfo = {
+  companyId: string
+  mode: WorkspaceMode
+  readiness: 'PENDING' | 'READY' | 'ERROR'
+  defaultBranch: string | null
+  commitCount: number
+  maxConcurrentRuns: number
+  activeRunCount: number
+  waitingSlotCount: number
+}
+
+export type RunWorkspace = {
+  state: 'PENDING' | 'WAITING_SLOT' | 'PROVISIONING' | 'READY' | 'COMPLETED_UNMERGED' | 'MERGED' | 'PRUNED' | 'FAILED'
+  mode: WorkspaceMode
+  baseBranch: string | null
+  baseCommitSha: string | null
+  runBranch: string | null
+  headCommitSha: string | null
+  slotAcquiredAt: string | null
+  cleanedAt: string | null
+}
+
 export type AgentStatus = 'ACTIVE' | 'PAUSED' | 'ONBOARDING' | 'ARCHIVED'
 
 export type ProviderKind =
@@ -134,6 +158,7 @@ export type AppRoute =
 // ── Agents & Identity (Phase 1+) ─────────────────────────────────────────────
 
 export type AgentRoleType = 'GENERAL' | 'LEAD' | 'RESEARCHER' | 'ENGINEER' | 'WRITER' | 'OPS' | 'CUSTOM'
+export type AgentTaskCreationMode = 'DISABLED' | 'PROPOSE_APPROVAL' | 'DIRECT'
 
 export type AgentPermissions = {
   canPublishDocs: boolean
@@ -144,6 +169,14 @@ export type AgentPermissions = {
   requireApprovalForExternalSend: boolean   // Phase 2+
   requireApprovalForDocPublish: boolean     // Phase 2+
   allowedEgressDomains: string[]            // Phase 3
+  taskCreationMode?: AgentTaskCreationMode
+  canAssignToAgents?: boolean
+  canAssignToHumans?: boolean
+  maxTasksPerRun?: number | null
+  maxTasksPerHour?: number | null
+  maxAgentHierarchyDepth?: number | null
+  allowedAssigneeAgentIds?: string[]
+  allowedTaskTypes?: string[]
 }
 
 export type HeartbeatConfig = {
@@ -159,6 +192,7 @@ export type HeartbeatConfig = {
 }
 
 export type Agent = {
+  engineId?: string | null
   id: string
   companyId: string
   name: string
@@ -298,7 +332,19 @@ export type PairingCodeResponse = {
   expiresAt: string
 }
 
+export type RuntimeEngineDescriptor = {
+  engineId: string
+  displayName: string
+  provider: ProviderKind
+  supportedAuthKinds: ConnectionAuthKind[]
+  availableOnServer: boolean
+  requiresLocalRunner: boolean
+  supportsSessionResume: boolean
+  experimental: boolean
+}
+
 export type ConnectionCapabilities = {
+  engines?: RuntimeEngineDescriptor[]
   localChatGptLoginAvailable: boolean
   localCodexCliAvailable: boolean
   cloudChatGptOAuthAvailable: boolean
@@ -331,31 +377,500 @@ export type LocalSubscriptionAttempt = {
 // ── Tasks, Runs, Manual Handoff & Activity (Phase 1+) ────────────────────────
 
 export type TaskStatus =
+  | 'BACKLOG'
   | 'TODO'
   | 'IN_PROGRESS'
   | 'IN_REVIEW'
   | 'BLOCKED'
   | 'DONE'
+  | 'CANCELLED'
 
 export type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'
+
+export type TaskAssigneeType = 'NONE' | 'USER' | 'AGENT'
+export type TaskCreatorType = 'USER' | 'AGENT' | 'SYSTEM'
+export type TaskParticipantRole = 'COLLABORATOR' | 'REVIEWER' | 'WATCHER'
+export type TaskParticipantActorType = 'USER' | 'AGENT'
+export type TaskActivityActorType = 'USER' | 'AGENT' | 'RUNNER' | 'SYSTEM'
+export type TaskActivityCategory = 'ALL' | 'CHANGES' | 'RUNS'
+
+export type CompanyMember = {
+  userId: string
+  displayName: string
+  email: string
+  role: 'OWNER' | 'MEMBER'
+}
+
+export type TaskLabel = {
+  id: string
+  companyId: string
+  name: string
+  slug: string
+  color: string
+  createdAt?: string
+}
+
+export type TaskParticipant = {
+  id: string
+  participantType: TaskParticipantActorType
+  userId: string | null
+  agentId: string | null
+  displayName: string
+  role: TaskParticipantRole
+  avatarCharacterVersion?: string | null
+  avatarPaletteId?: string | null
+  createdAt?: string
+}
+
+export type TaskActivityChange = {
+  field: string
+  from?: unknown
+  to?: unknown
+  fromLabel: string | null
+  toLabel: string | null
+}
+
+export type TaskActivityItem = {
+  id: string
+  seq: number
+  actorType: TaskActivityActorType
+  actorUserId: string | null
+  actorAgentId: string | null
+  actorDisplayName: string
+  actorAvatarCharacterVersion?: string | null
+  actorAvatarPaletteId?: string | null
+  runId: string | null
+  actionCode: string
+  summary: string
+  changes: TaskActivityChange[]
+  metadata?: Record<string, unknown> | null
+  createdAt: string
+}
+
+export type TaskActivityPage = {
+  items: TaskActivityItem[]
+  hasMore: boolean
+  nextBeforeSeq: number | null
+}
+
+export type TaskContractRevision = {
+  id: string
+  version: number
+  title: string
+  description: string | null
+  acceptanceCriteria: string | null
+  linkedDocIds: string[]
+  customFields?: Record<string, unknown> | null
+  authorType: TaskCreatorType
+  authorLabel: string
+  createdAt: string
+}
+
+export type TaskQueryFilters = {
+  status?: TaskStatus
+  priority?: TaskPriority
+  labelId?: string
+  assigneeType?: TaskAssigneeType
+  assigneeUserId?: string
+  assignedAgentId?: string
+  agentId?: string
+  unassigned?: boolean
+  createdByType?: TaskCreatorType
+  q?: string
+  unreadOnly?: boolean
+  involvingMe?: boolean
+  participantRole?: TaskParticipantRole
+  waitingOnMe?: boolean
+  blocked?: boolean
+  needsClarification?: boolean
+  readyOnly?: boolean
+  unblockedOnly?: boolean
+  parentTaskId?: string
+}
+
+export type TaskRelationType = 'BLOCKS' | 'DISCOVERED_FROM' | 'RELATES_TO'
+
+export type TaskRelation = {
+  id: string
+  companyId: string
+  sourceTaskId: string
+  sourceTaskKey: string
+  sourceTaskTitle: string
+  sourceTaskStatus: TaskStatus
+  targetTaskId: string
+  targetTaskKey: string
+  targetTaskTitle: string
+  targetTaskStatus: TaskStatus
+  relationType: TaskRelationType
+  createdByType?: TaskCreatorType
+  createdByLabel?: string | null
+  createdAt: string
+}
+
+export type TaskUnblockedNotice = {
+  id: string
+  issueKey?: string
+  taskKey?: string
+  title: string
+  wakeupQueued?: boolean
+}
+
+export type TaskWaitingOnType = 'USER' | 'AGENT' | 'EXTERNAL'
+export type TaskBlockedReason = 'NEEDS_CLARIFICATION' | 'WAITING_ON_DEPENDENCY' | 'WAITING_ON_APPROVAL' | 'EXTERNAL'
+
+export type TaskUnblockDescriptor = {
+  waitingOnType: TaskWaitingOnType
+  waitingOnUserId?: string | null
+  waitingOnUserName?: string | null
+  waitingOnAgentId?: string | null
+  waitingOnAgentName?: string | null
+  waitingOnLabel?: string | null
+  reasonCode: TaskBlockedReason
+  nextAction?: string | null
+  clarificationId?: string | null
+  blockedTransitionAt?: string | null
+  blockedOwnerNotifiedAt?: string | null
+  escalatedFromAgentId?: string | null
+  escalatedFromAgentName?: string | null
+}
+
+export type ClarificationResolverPolicy = 'HUMAN_ONLY' | 'NOT_CREATOR' | 'ANYONE'
+export type ClarificationStatus = 'PENDING' | 'ANSWERED' | 'CANCELLED' | 'EXPIRED'
+export type ClarificationDeliveryMode = 'STEERED' | 'COALESCED' | 'WAKE_FALLBACK'
+export type TaskClarificationOption = string | { id?: string; label: string; value?: string }
+
+export type TaskClarification = {
+  id: string
+  taskId: string
+  chatMessageId?: string | null
+  requestedByType: TaskCreatorType
+  requestedByAgentId?: string | null
+  requestedByUserId?: string | null
+  requestedByLabel: string
+  addresseeType: 'USER' | 'AGENT' | 'ANY_HUMAN'
+  addresseeUserId?: string | null
+  addresseeUserName?: string | null
+  addresseeAgentId?: string | null
+  addresseeAgentName?: string | null
+  addresseeLabel?: string
+  resolverPolicy: ClarificationResolverPolicy
+  questionPayload: {
+    prompt?: string
+    question?: string
+    options?: TaskClarificationOption[]
+    allowFreeText?: boolean
+  }
+  status: ClarificationStatus
+  answerPayload?: { text?: string | null; answerText?: string | null; selectedOption?: string | null; extra?: string | null } | null
+  resolvedByType?: 'USER' | 'AGENT' | null
+  resolvedByLabel?: string | null
+  resolvedAt?: string | null
+  deliveryMode?: ClarificationDeliveryMode | null
+  resumedRunId?: string | null
+  escalatedFromAgentId?: string | null
+  escalatedFromAgentName?: string | null
+  escalationReason?: string | null
+  escalatedAt?: string | null
+  createdAt: string
+  updatedAt?: string
+}
+
+export type TaskWakeupState = 'IDLE' | 'PENDING' | 'COALESCED' | 'THROTTLED' | 'PAUSED_AGENT' | 'CYCLE_BLOCKED'
+
+export type TaskWakeupStatus = {
+  state?: TaskWakeupState
+  taskId?: string
+  agentId?: string | null
+  agentName?: string | null
+  wakeReason?: 'MENTION' | 'COMMENT' | 'CLARIFICATION_ANSWERED' | 'ASSIGNED' | 'BLOCKERS_RESOLVED' | 'CHANGES_REQUESTED' | null
+  noProgressStreak?: number
+  throttled?: boolean
+  throttledUntil?: string | null
+  suppressionReason?: string | null
+  eligibleAt?: string | null
+  cooldownRemainingSec?: number | null
+  message?: string | null
+  activeWakeup?: {
+    status: string
+    coalescedCount?: number
+    eligibleAt?: string | null
+    runId?: string | null
+    contextNotes?: string[] | null
+  } | null
+}
+
+export type TaskMentionWakeupOutcome = {
+  agentId: string
+  agentName: string
+  status: 'TRIGGERED' | 'DISPATCHED' | 'PENDING' | 'COALESCED' | 'THROTTLED' | 'PAUSED' | 'CANCELLED' | 'CYCLE_BLOCKED' | 'SELF_SUPPRESSED' | 'TERMINAL_TASK'
+  eligibleAt?: string | null
+  reason?: string | null
+  suppressionReason?: string | null
+  coalesced?: boolean
+  runId?: string | null
+}
+
+export type TaskBlackboardFilter = 'ALL' | 'DISCUSSION' | 'CLARIFICATIONS' | 'HISTORY'
+
+export type TaskBlackboardItem =
+  | { id: string; kind: 'MESSAGE'; createdAt: string; seq?: number; message: ChatMessage }
+  | { id: string; kind: 'ACTIVITY'; createdAt: string; seq?: number; activity: TaskActivityItem }
+  | { id: string; kind: 'CLARIFICATION'; createdAt: string; seq?: number; clarification: TaskClarification }
+
+export type TaskBlackboardPage = {
+  threadId: string | null
+  items: TaskBlackboardItem[]
+  pendingClarifications?: TaskClarification[]
+  wakeupStatus?: TaskWakeupStatus | null
+  hasMore?: boolean
+  nextBeforeCursor?: string | null
+  nextBeforeSeq?: number | null
+}
+
+export type TaskRadarCounts = {
+  needsInputCount: number
+  waitingOnMeCount?: number
+  waitingOnUserCount?: number
+  assignedToMeCount: number
+  unreadCount?: number
+  pendingClarificationsCount?: number
+  blockedCount?: number
+  readyCount?: number
+  blockedByDependenciesCount?: number
+}
+
+export type TaskFieldType = 'TEXT' | 'MARKDOWN' | 'SELECT' | 'MULTI_SELECT' | 'BOOLEAN' | 'URL' | 'NUMBER'
+export type TaskFieldRequiredAt = 'NEVER' | 'CREATE' | 'READY' | 'IN_PROGRESS'
+export type TaskReviewPolicy = 'NONE' | 'ANY_REVIEWER' | 'ALL_REVIEWERS' | 'HUMAN_REQUIRED'
+
+export type TaskFieldSchema = {
+  key: string
+  label: string
+  type: TaskFieldType
+  description?: string | null
+  options?: string[] | null
+  defaultValue?: unknown
+  requiredAt: TaskFieldRequiredAt
+  contractRelevant?: boolean
+}
+
+export type TaskType = {
+  id: string
+  companyId: string
+  key: string
+  name: string
+  description?: string | null
+  icon?: string | null
+  fieldSchema: TaskFieldSchema[]
+  coreFieldRules?: Record<string, unknown> | null
+  reviewPolicy?: TaskReviewPolicy
+  isDefault?: boolean
+  archivedAt?: string | null
+  createdAt?: string
+  updatedAt?: string
+}
+
+export type TaskMissingField = {
+  fieldKey: string
+  key?: string
+  label: string
+  fieldSource?: 'CORE' | 'CUSTOM'
+  fieldType?: TaskFieldType
+  options?: string[] | null
+  reason?: string | null
+  requiredAt?: TaskFieldRequiredAt
+}
+
+export type TaskTriageSuggestion = {
+  taskTypeKey?: string | null
+  taskTypeId?: string | null
+  acceptanceCriteria?: string | null
+  description?: string | null
+  priority?: TaskPriority | null
+  assigneeType?: TaskAssigneeType | null
+  assignedAgentId?: string | null
+  assignedAgentName?: string | null
+  assigneeUserId?: string | null
+  assigneeUserName?: string | null
+  linkedDocIds?: string[]
+  customFields?: Record<string, unknown>
+  rationale?: string | null
+}
+
+export type TaskWorkProductType =
+  | 'BRANCH'
+  | 'COMMIT'
+  | 'PULL_REQUEST'
+  | 'PREVIEW_URL'
+  | 'DOCUMENT'
+  | 'ARTIFACT'
+  | 'RUNTIME_SERVICE'
+
+export type TaskWorkProductProvider = 'SHIFTWORK_GIT' | 'GITHUB' | 'LOCAL_PREVIEW' | 'SHIFTWORK_DOC' | 'CUSTOM'
+
+export type TaskWorkProductStatus =
+  | 'ACTIVE'
+  | 'READY_FOR_REVIEW'
+  | 'APPROVED'
+  | 'CHANGES_REQUESTED'
+  | 'MERGED'
+  | 'CLOSED'
+  | 'DRAFT'
+
+export type TaskWorkProductDiffFile = {
+  path: string
+  insertions?: number
+  deletions?: number
+  status?: string
+}
+
+export type TaskWorkProductDiffStat = {
+  filesChanged?: number
+  insertions?: number
+  deletions?: number
+  truncated?: boolean
+  files?: TaskWorkProductDiffFile[]
+}
+
+export type TaskWorkProduct = {
+  id: string
+  companyId: string
+  taskId: string
+  runId?: string | null
+  productType: TaskWorkProductType
+  provider: TaskWorkProductProvider
+  externalId?: string | null
+  externalObjectId?: string | null
+  title: string
+  url?: string | null
+  branchName?: string | null
+  commitSha?: string | null
+  baseCommitSha?: string | null
+  diffStat?: TaskWorkProductDiffStat | null
+  diffStatJson?: TaskWorkProductDiffStat | null
+  status: TaskWorkProductStatus
+  isPrimary: boolean
+  metadata?: Record<string, unknown> | null
+  metadataJson?: Record<string, unknown> | null
+  createdByType?: TaskCreatorType
+  createdByAgentId?: string | null
+  createdAt: string
+  updatedAt?: string
+}
+
+export type TaskWorkProductSummary = {
+  totalCount?: number
+  commitCount?: number
+  branchCount?: number
+  prCount?: number
+  previewCount?: number
+  docCount?: number
+  artifactCount?: number
+}
+
+export type TaskReviewOutcome = 'APPROVED' | 'CHANGES_REQUESTED'
+
+export type TaskReviewDecision = {
+  id: string
+  companyId?: string
+  taskId: string
+  runId?: string | null
+  workProductId?: string | null
+  contractVersion: number
+  reviewerType: 'USER' | 'AGENT'
+  reviewerUserId?: string | null
+  reviewerAgentId?: string | null
+  reviewerLabel?: string | null
+  reviewerName?: string | null
+  outcome: TaskReviewOutcome
+  note?: string | null
+  stale?: boolean
+  createdAt: string
+}
+
+export type TaskPendingReviewer = {
+  reviewerType: 'USER' | 'AGENT'
+  reviewerUserId?: string | null
+  reviewerAgentId?: string | null
+  name: string
+  status?: string | null
+  reason?: string | null
+}
+
+export type TaskReviewSummary = {
+  policy: TaskReviewPolicy
+  canMarkDone?: boolean
+  staleCount?: number
+  decisions: TaskReviewDecision[]
+  pendingReviewers?: TaskPendingReviewer[]
+}
 
 export type TaskSummary = {
   id: string
   companyId: string
   issueKey: string                          // e.g. "SW-12"
+  taskKey?: string
   title: string
   status: TaskStatus
   priority: TaskPriority
+  taskTypeId?: string | null
+  taskTypeKey?: string | null
+  taskTypeName?: string | null
+  customFields?: Record<string, unknown> | null
+  reviewPolicy?: TaskReviewPolicy | null
+  workProductSummary?: TaskWorkProductSummary | null
+  commitCount?: number
+  branchCount?: number
+  prCount?: number
+  previewCount?: number
+  dueAt?: string | null
+  assigneeType?: TaskAssigneeType
+  assigneeUserId?: string | null
+  assigneeUserName?: string | null
+  assigneeDisplayName?: string | null
   assignedAgentId: string | null
   assignedAgentName: string | null
   activeRunId: string | null
   activeRunStatus: RunStatus | null
+  createdByType?: TaskCreatorType
+  createdByUserId?: string | null
+  createdByAgentId?: string | null
+  createdByRunId?: string | null
+  createdByLabel?: string
+  hasUnreadUpdates?: boolean
+  labels?: TaskLabel[]
+  contractVersion?: number
+  version?: number
+  participants?: TaskParticipant[]
+  waitingOnType?: TaskWaitingOnType | null
+  waitingOnUserId?: string | null
+  waitingOnAgentId?: string | null
+  waitingOnLabel?: string | null
+  blockedReason?: TaskBlockedReason | null
+  blockedDescriptor?: TaskUnblockDescriptor | null
+  pendingClarificationCount?: number
+  hasEscalatedClarification?: boolean
+  parentTaskId?: string | null
+  parentIssueKey?: string | null
+  parentTaskKey?: string | null
+  parentTitle?: string | null
+  hierarchyDepth?: number
+  subtaskCount?: number
+  completedSubtaskCount?: number
+  unfinishedBlockerCount?: number
+  unresolvedBlockerCount?: number
+  blockingTaskKeys?: string[]
+  isReady?: boolean
+  readyToWork?: boolean
+  createdAt?: string
   updatedAt: string
 }
 
 export type TaskDetail = TaskSummary & {
   sourceChat?: { threadId: string; messageId: string } | null
+  threadId?: string | null
   description: string | null
+  acceptanceCriteria?: string | null
   goalSnapshot: string | null
   linkedDocIds: string[]
   dueAt?: string | null
@@ -363,6 +878,22 @@ export type TaskDetail = TaskSummary & {
   latestReportRunId: string | null
   latestReportSource: 'CONNECTED_RUN' | 'MANUAL_HANDOFF' | null
   createdByLabel: string
+  contractVersion?: number
+  contractUpdatedAt?: string | null
+  latestRunContractVersion?: number | null
+  isContractStale?: boolean
+  participants?: TaskParticipant[]
+  unblockDescriptor?: TaskUnblockDescriptor | null
+  blockedDescriptor?: TaskUnblockDescriptor | null
+  wakeupStatus?: TaskWakeupStatus | null
+  unblockedTasks?: TaskUnblockedNotice[]
+  reviewDecisions?: TaskReviewDecision[]
+  reviewSummary?: TaskReviewSummary | null
+  lastReadAt?: string | null
+  startedAt?: string | null
+  completedAt?: string | null
+  cancelledAt?: string | null
+  version?: number
   createdAt: string
 }
 
@@ -410,13 +941,52 @@ export type TaskRun = {
   startedAt: string | null
   finishedAt: string | null
   createdAt: string
+  workspace?: RunWorkspace | null
+  authKind?: ConnectionAuthKind | null
+  taskContractVersion?: number | null
+  acpEngineId?: string | null
+  acpSessionId?: string | null
+  runtimePhase?: RuntimePhase | null
+  pendingApprovalId?: string | null
 }
 
+export type RuntimePhase = 'CONNECTING' | 'THINKING' | 'PLANNING' | 'EDITING' | 'RUNNING_COMMAND'
+  | 'CALLING_TOOL' | 'AWAITING_APPROVAL' | 'RESUMING' | 'COMPLETED'
+
+export type RunSpillSummary = {
+  spillId: string
+  runId: string
+  companyId: string
+  streamKind: string
+  byteSize: number
+  lineCount: number
+  sha256: string
+  previewText: string
+  stepId: string | null
+  toolName: string | null
+  createdAt: string
+  expiresAt: string | null
+}
+
+export type RunSpillPage = Pick<RunSpillSummary, 'spillId' | 'runId' | 'companyId' | 'streamKind' | 'byteSize' | 'lineCount' | 'sha256'> & {
+  encoding: 'utf-8'
+  startOffset: number
+  endOffset: number
+  nextCursor: string | null
+  hasMore: boolean
+  content: string
+  matches: string[]
+}
+
+type RunLifecycle = { runId: string; status: RunStatus; runtimePhase?: RuntimePhase; engineId?: string }
+
 export type RunStreamEvent =
-  | { type: 'run.started'; runId: string; status: RunStatus; timestamp: string }
+  | ({ type: 'run.started'; timestamp: string } & RunLifecycle)
   | { type: 'run.delta'; runId: string; sequence: number; text: string }
-  | { type: 'run.tool_call'; runId: string; sequence: number; toolName: string; summary: string }
-  | { type: 'run.status'; runId: string; status: RunStatus; failureKind?: RunFailureKind | null; message?: string | null }
+  | { type: 'run.tool_call'; runId: string; sequence: number; toolName: string; summary: string
+      stepId?: string; category?: string; stepStatus?: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED' | 'AWAITING_APPROVAL'
+      spillId?: string; spillByteSize?: number; spillLineCount?: number; streamKind?: string; preview?: string }
+  | ({ type: 'run.status'; sequence?: number; stepId?: string; approvalId?: string; summary?: string; failureKind?: RunFailureKind | null; message?: string | null } & RunLifecycle)
   | { type: 'run.completed'; runId: string; status: RunStatus; usage: UsageRecord | null; outputText: string | null }
   | { type: 'run.heartbeat'; timestamp: string }
 
@@ -448,6 +1018,26 @@ export type ChatThreadSummary = {
 
 export type ChatThreadDetail = ChatThreadSummary
 
+export type ChatContentProvenance = {
+  sourceType: 'TOOL_CALL' | 'RUN_OUTPUT' | 'MANUAL'
+  runId: string | null
+  traceId: string | null
+  toolKind: 'GMAIL_READONLY' | null
+  accountLabel: string | null
+  label: string | null
+  capturedAt: string
+  verified: boolean
+}
+
+export type ChatContentPart = {
+  id: string
+  version: number
+  type: string
+  title: string | null
+  data: Record<string, unknown>
+  provenance: ChatContentProvenance | null
+}
+
 export type ChatMessage = {
   id: string
   threadId: string
@@ -457,9 +1047,11 @@ export type ChatMessage = {
   senderAgentId: string | null
   senderDisplayName: string
   replyToMessageId: string | null
+  replyCount: number
   runId: string | null
   hopDepth: number
   bodyText: string
+  contentParts: ChatContentPart[]
   handoffTargetAgentId: string | null
   linkedTaskId: string | null
   createdAt: string
@@ -490,9 +1082,12 @@ export type ChatStreamEvent =
   | ({ type: 'chat.run.started'; parentRunId: string | null; timestamp: string; cancelRequested: boolean } & ChatTriggeredRun)
   | ({ type: 'chat.run.status'; parentRunId: string | null; timestamp: string; cancelRequested: boolean; status: RunStatus } & ChatRunActor)
   | ({ type: 'chat.run.token'; sequence: number; text: string } & ChatRunActor)
+  | ({ type: 'chat.run.part'; messageId: string | null; partId: string; order: number; state: 'STREAMING' | 'COMPLETE' | 'FAILED'; part: ChatContentPart } & ChatRunActor)
   | ({ type: 'chat.run.tool' } & ChatRunActor & ToolCallTraceSummary)
   | ({ type: 'chat.run.completed'; status: RunStatus; message: ChatMessage | null; failureMessage: string | null } & ChatRunActor)
   | { type: 'chat.heartbeat'; timestamp: string }
+  | { type: 'task.activity'; payload: Record<string, unknown>; id?: string }
+  | { type: 'task.clarification'; payload: Record<string, unknown>; id?: string }
 
 export type ToolCallTraceSummary = {
   toolKind: 'GMAIL_READONLY'
@@ -597,6 +1192,21 @@ export type AgentSecretSummary = { id: string; agentId: string; alias: string; m
 export type AgentMemoryEntry = { id: string; agentId: string; memoryKey: string; content: string; updatedAt: string }
 export type InstructionRevision = { id: string; fileId: string; version: number; filename: string; content: string; authorLabel: string | null; createdAt: string }
 
+export type ProposedTaskDraft = {
+  title: string
+  description?: string | null
+  priority?: TaskPriority
+  parentTaskId?: string | null
+  parentIssueKey?: string | null
+  assignedAgentId?: string | null
+  assignedAgentName?: string | null
+  assigneeType?: TaskAssigneeType
+  assigneeUserId?: string | null
+  assigneeUserName?: string | null
+  acceptanceCriteria?: string | null
+  reason?: string | null
+}
+
 export type ApprovalRequest = {
   id: string
   companyId: string
@@ -604,7 +1214,8 @@ export type ApprovalRequest = {
   agentName: string
   taskId: string | null
   runId: string | null
-  actionKind: 'ACTIVATE_AGENT' | 'EXTERNAL_SEND' | 'PUBLISH_DOC' | 'EXECUTE_PLAN' | 'SPEND_OVERRIDE'
+  actionKind: 'ACTIVATE_AGENT' | 'EXTERNAL_SEND' | 'PUBLISH_DOC' | 'EXECUTE_PLAN' | 'SPEND_OVERRIDE' | 'CREATE_TASK' | 'CREATE_SUBTASKS' | 'TOOL_PERMISSION'
+  acpSelectedOptionId?: string | null
   summary: string
   payloadDiffJson: unknown
   riskTier: string
@@ -612,6 +1223,7 @@ export type ApprovalRequest = {
   requestedAt: string
   decidedByLabel: string | null
   decidedAt: string | null
+  approvedTaskId?: string | null
 }
 
 export type DocumentSummary = {

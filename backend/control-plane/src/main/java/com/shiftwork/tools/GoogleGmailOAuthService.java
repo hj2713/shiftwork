@@ -165,8 +165,15 @@ public class GoogleGmailOAuthService {
 				refreshIv = sealedRefresh.iv();
 			}
 			Instant nextExpiry = Instant.now().plusSeconds(Math.max(60L, refreshed.expiresInSec()));
-			grants.updateConnectionAccessToken(record.id(), sealedAccess.ciphertext(), sealedAccess.iv(),
-				nextExpiry, encRefresh, refreshIv);
+			boolean updated = grants.updateConnectionAccessTokenIfGeneration(record.id(), record.tokenGeneration(),
+				sealedAccess.ciphertext(), sealedAccess.iv(), nextExpiry, encRefresh, refreshIv);
+			if (!updated) {
+				var latest = grants.lockConnectionForRefresh(toolConnectionId)
+					.filter(r -> r.ownerUserId().equals(expectedOwnerUserId))
+					.orElseThrow(() -> new ApiException(HttpStatus.FORBIDDEN, "TOOL_ACCESS_DENIED", "Tool connection unavailable."));
+				return vault.decrypt(latest.id(), ConnectionScope.USER_PERSONAL, latest.ownerUserId(),
+					new SecretVaultService.SealedSecret(latest.encryptedAccessToken(), latest.accessIv()));
+			}
 			return refreshed.accessToken();
 		} catch (Exception ex) {
 			grants.markConnectionStatus(record.id(), ToolConnectionStatus.NEEDS_REAUTH);

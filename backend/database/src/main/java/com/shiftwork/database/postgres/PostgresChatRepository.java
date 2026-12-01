@@ -24,6 +24,23 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 class PostgresChatRepository implements ChatRepository {
 	private static final TypeReference<List<ToolCallTraceSummary>> TOOL_CALLS_TYPE = new TypeReference<>() {};
+	private static final TypeReference<List<ChatContentPart>> CONTENT_PARTS_TYPE = new TypeReference<>() {};
+	private static final String MESSAGE_SELECT = """
+			select m.id, m.thread_id, m.seq, m.sender_kind, m.sender_user_id, m.sender_agent_id,
+			       case
+			         when m.sender_kind = 'HUMAN' then coalesce(u.display_name, u.email, 'Owner')
+			         when m.sender_kind = 'AGENT' then coalesce(a.name, 'Agent')
+			         else 'System'
+			       end as sender_display_name,
+			       m.reply_to_message_id,
+			       (select count(*) from shiftwork_work.chat_messages r
+			         where r.thread_id = m.thread_id and r.reply_to_message_id = m.id) as reply_count,
+			       m.run_id, m.hop_depth, m.body_text, m.content_parts,
+			       m.handoff_target_agent_id, m.linked_task_id, m.created_at
+			  from shiftwork_work.chat_messages m
+			  left join shiftwork_auth.users u on u.id = m.sender_user_id
+			  left join shiftwork_agent.agents a on a.id = m.sender_agent_id
+			""";
 
 	private final DSLContext db;
 	private final JsonMapper json;
@@ -112,6 +129,58 @@ class PostgresChatRepository implements ChatRepository {
 	}
 
 	@Override
+	public Optional<ChatThreadSummary> findTaskThread(UUID companyId, UUID taskId) {
+		var rows = db.fetch("""
+			select t.id, t.company_id, t.thread_kind, t.title, t.primary_agent_id, t.task_id,
+			       greatest(t.next_seq - 1, 0) as last_seq,
+			       (select left(m.body_text, 160) from shiftwork_work.chat_messages m
+			         where m.thread_id = t.id order by m.seq desc limit 1) as last_preview,
+			       t.updated_at
+			  from shiftwork_work.chat_threads t
+			 where t.company_id = ? and t.thread_kind = 'TASK_THREAD' and t.task_id = ?
+			 limit 1
+			""", companyId, taskId);
+		var list = hydrateThreads(companyId, rows);
+		return list.isEmpty() ? Optional.empty() : Optional.of(list.getFirst());
+	}
+
+	@Override
+	@Transactional
+	public DmThreadResult findOrCreateTaskThread(UUID id, UUID companyId, UUID ownerUserId,
+		UUID taskId, String title, List<UUID> participantAgentIds) {
+		Optional<UUID> insertedId = db.fetchOptional("""
+			insert into shiftwork_work.chat_threads(id, company_id, owner_user_id, thread_kind, primary_agent_id, task_id, title)
+			values (?, ?, ?, 'TASK_THREAD', null, ?, ?)
+			on conflict (company_id, task_id)
+			    where thread_kind = 'TASK_THREAD' and task_id is not null
+			do nothing
+			returning id
+			""", id, companyId, ownerUserId, taskId, title)
+			.map(r -> r.get(0, UUID.class));
+		boolean created = insertedId.isPresent();
+		UUID threadId = insertedId.orElseGet(() -> findTaskThread(companyId, taskId)
+			.map(ChatThreadSummary::id)
+			.orElseThrow());
+		if (participantAgentIds != null) {
+			for (UUID agentId : participantAgentIds) {
+				if (agentId != null) {
+					addThreadParticipant(companyId, threadId, agentId);
+				}
+			}
+		}
+		return new DmThreadResult(findTaskThread(companyId, taskId).orElseThrow(), created);
+	}
+
+	@Override
+	public void addThreadParticipant(UUID companyId, UUID threadId, UUID agentId) {
+		db.execute("""
+			insert into shiftwork_work.chat_thread_participants(thread_id, company_id, agent_id)
+			values (?, ?, ?)
+			on conflict (thread_id, agent_id) do nothing
+			""", threadId, companyId, agentId);
+	}
+
+	@Override
 	@Transactional
 	public ChatThreadSummary createThread(UUID id, UUID companyId, UUID ownerUserId, ChatThreadKind kind,
 		UUID primaryAgentId, UUID taskId, String title, List<UUID> participantAgentIds) {
@@ -180,18 +249,7 @@ class PostgresChatRepository implements ChatRepository {
 
 	@Override
 	public List<ChatMessage> listMessages(UUID companyId, UUID threadId, long afterSeq, int limit) {
-		return db.fetch("""
-			select m.id, m.thread_id, m.seq, m.sender_kind, m.sender_user_id, m.sender_agent_id,
-			       case
-			         when m.sender_kind = 'HUMAN' then coalesce(u.display_name, u.email, 'Owner')
-			         when m.sender_kind = 'AGENT' then coalesce(a.name, 'Agent')
-			         else 'System'
-			       end as sender_display_name,
-			       m.reply_to_message_id, m.run_id, m.hop_depth, m.body_text,
-			       m.handoff_target_agent_id, m.linked_task_id, m.created_at
-			  from shiftwork_work.chat_messages m
-			  left join shiftwork_auth.users u on u.id = m.sender_user_id
-			  left join shiftwork_agent.agents a on a.id = m.sender_agent_id
+		return db.fetch(MESSAGE_SELECT + """
 			 where m.company_id = ? and m.thread_id = ? and m.seq > ?
 			 order by m.seq asc
 			 limit ?
@@ -199,40 +257,136 @@ class PostgresChatRepository implements ChatRepository {
 	}
 
 	@Override
+	public List<ChatMessage> listMessagesBefore(UUID companyId, UUID threadId, long beforeSeq, int limit) {
+		return db.fetch("""
+			select * from (
+			""" + MESSAGE_SELECT + """
+			 where m.company_id = ? and m.thread_id = ? and m.seq < ?
+			 order by m.seq desc
+			 limit ?
+			) page
+			order by page.seq asc
+			""", companyId, threadId, beforeSeq, limit).map(this::mapMessage);
+	}
+
+	@Override
+	public List<ChatMessage> listMessagesBeforeTimestamp(UUID companyId, UUID threadId,
+		Instant beforeCreatedAt, UUID beforeId, int limit) {
+		return db.fetch("""
+			select * from (
+			""" + MESSAGE_SELECT + """
+			 where m.company_id = ? and m.thread_id = ?
+			   and (cast(? as timestamptz) is null
+			     or m.created_at < cast(? as timestamptz)
+			     or (m.created_at = cast(? as timestamptz) and (cast(? as uuid) is null or m.id < cast(? as uuid))))
+			 order by m.created_at desc, m.seq desc
+			 limit ?
+			) page
+			order by page.seq asc
+			""", companyId, threadId, beforeCreatedAt, beforeCreatedAt, beforeCreatedAt, beforeId, beforeId, limit)
+			.map(this::mapMessage);
+	}
+
+	@Override
+	public List<ChatMessage> listMessagesAround(UUID companyId, UUID threadId, long anchorSeq, int limit) {
+		int beforeLimit = Math.max(1, (limit + 1) / 2);
+		int afterLimit = Math.max(0, limit - beforeLimit);
+		return db.fetch("""
+			select * from (
+			  (
+			""" + MESSAGE_SELECT + """
+			   where m.company_id = ? and m.thread_id = ? and m.seq <= ?
+			   order by m.seq desc
+			   limit ?
+			  )
+			  union all
+			  (
+			""" + MESSAGE_SELECT + """
+			   where m.company_id = ? and m.thread_id = ? and m.seq > ?
+			   order by m.seq asc
+			   limit ?
+			  )
+			) window_rows
+			order by window_rows.seq asc
+			""", companyId, threadId, anchorSeq, beforeLimit, companyId, threadId, anchorSeq, afterLimit)
+			.map(this::mapMessage);
+	}
+
+	@Override
+	public List<ChatMessage> listDirectReplies(UUID companyId, UUID threadId, UUID parentMessageId, long afterSeq, int limit) {
+		return db.fetch(MESSAGE_SELECT + """
+			 where m.company_id = ? and m.thread_id = ? and m.reply_to_message_id = ? and m.seq > ?
+			 order by m.seq asc
+			 limit ?
+			""", companyId, threadId, parentMessageId, afterSeq, limit).map(this::mapMessage);
+	}
+
+	@Override
+	public int countDirectReplies(UUID companyId, UUID threadId, UUID parentMessageId) {
+		return db.fetchOne("""
+			select count(*)
+			  from shiftwork_work.chat_messages
+			 where company_id = ? and thread_id = ? and reply_to_message_id = ?
+			""", companyId, threadId, parentMessageId).get(0, int.class);
+	}
+
+	@Override
 	@Transactional
 	public ChatMessage appendMessage(UUID id, UUID companyId, UUID threadId, ChatSenderKind senderKind,
 		UUID senderUserId, UUID senderAgentId, UUID replyToMessageId, UUID runId, int hopDepth,
-		String bodyText, UUID handoffTargetAgentId) {
+		String bodyText, List<ChatContentPart> contentParts, UUID handoffTargetAgentId) {
+		return appendMessageIdempotent(id, companyId, threadId, senderKind, senderUserId, senderAgentId,
+			replyToMessageId, runId, hopDepth, bodyText, contentParts, handoffTargetAgentId, null).message();
+	}
+
+	@Override
+	@Transactional
+	public ChatMessageResult appendMessageIdempotent(UUID id, UUID companyId, UUID threadId, ChatSenderKind senderKind,
+		UUID senderUserId, UUID senderAgentId, UUID replyToMessageId, UUID runId, int hopDepth,
+		String bodyText, List<ChatContentPart> contentParts, UUID handoffTargetAgentId, String clientRequestId) {
+		if (clientRequestId != null && !clientRequestId.isBlank()) {
+			var existing = findByClientRequestId(companyId, threadId, clientRequestId);
+			if (existing.isPresent()) {
+				return new ChatMessageResult(existing.get(), true);
+			}
+		}
 		long seq = db.fetchOptional("""
 			update shiftwork_work.chat_threads
 			   set next_seq = next_seq + 1, updated_at = clock_timestamp()
 			 where id = ? and company_id = ?
 			 returning next_seq - 1
 			""", threadId, companyId).map(r -> r.get(0, long.class)).orElseThrow();
-		db.execute("""
-			insert into shiftwork_work.chat_messages(
-			    id, company_id, thread_id, seq, sender_kind, sender_user_id, sender_agent_id,
-			    reply_to_message_id, run_id, hop_depth, body_text, handoff_target_agent_id
-			) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			""", id, companyId, threadId, seq, senderKind.name(), senderUserId, senderAgentId,
-			replyToMessageId, runId, hopDepth, bodyText, handoffTargetAgentId);
-		return findMessage(companyId, id).orElseThrow();
+		String partsJson = json.writeValueAsString(contentParts == null ? List.of() : contentParts);
+		try {
+			db.execute("""
+				insert into shiftwork_work.chat_messages(
+				    id, company_id, thread_id, seq, sender_kind, sender_user_id, sender_agent_id,
+				    reply_to_message_id, run_id, hop_depth, body_text, content_parts, handoff_target_agent_id, client_request_id
+				) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, cast(? as jsonb), ?, ?)
+				""", id, companyId, threadId, seq, senderKind.name(), senderUserId, senderAgentId,
+				replyToMessageId, runId, hopDepth, bodyText, partsJson, handoffTargetAgentId,
+				clientRequestId == null || clientRequestId.isBlank() ? null : clientRequestId);
+			return new ChatMessageResult(findMessage(companyId, id).orElseThrow(), false);
+		} catch (org.springframework.dao.DataIntegrityViolationException ex) {
+			if (clientRequestId != null && !clientRequestId.isBlank()) {
+				var existing = findByClientRequestId(companyId, threadId, clientRequestId);
+				if (existing.isPresent()) {
+					return new ChatMessageResult(existing.get(), true);
+				}
+			}
+			throw ex;
+		}
+	}
+
+	private Optional<ChatMessage> findByClientRequestId(UUID companyId, UUID threadId, String clientRequestId) {
+		return db.fetchOptional(MESSAGE_SELECT + """
+			 where m.company_id = ? and m.thread_id = ? and m.client_request_id = ?
+			""", companyId, threadId, clientRequestId).map(this::mapMessage);
 	}
 
 	@Override
 	public Optional<ChatMessage> findMessage(UUID companyId, UUID messageId) {
-		return db.fetchOptional("""
-			select m.id, m.thread_id, m.seq, m.sender_kind, m.sender_user_id, m.sender_agent_id,
-			       case
-			         when m.sender_kind = 'HUMAN' then coalesce(u.display_name, u.email, 'Owner')
-			         when m.sender_kind = 'AGENT' then coalesce(a.name, 'Agent')
-			         else 'System'
-			       end as sender_display_name,
-			       m.reply_to_message_id, m.run_id, m.hop_depth, m.body_text,
-			       m.handoff_target_agent_id, m.linked_task_id, m.created_at
-			  from shiftwork_work.chat_messages m
-			  left join shiftwork_auth.users u on u.id = m.sender_user_id
-			  left join shiftwork_agent.agents a on a.id = m.sender_agent_id
+		return db.fetchOptional(MESSAGE_SELECT + """
 			 where m.company_id = ? and m.id = ?
 			""", companyId, messageId).map(this::mapMessage);
 	}
@@ -295,6 +449,18 @@ class PostgresChatRepository implements ChatRepository {
 			row.get(8, int.class),
 			row.get(9, UUID.class)
 		));
+	}
+
+	@Override
+	public List<ToolCallTraceSummary> findRunToolCallsSummary(UUID companyId, UUID runId) {
+		return db.fetchOptional("""
+			select tool_calls_summary from shiftwork_work.task_runs
+			 where company_id = ? and id = ?
+			""", companyId, runId)
+			.map(r -> r.get(0, JSONB.class))
+			.filter(j -> j != null && j.data() != null)
+			.map(j -> json.readValue(j.data(), TOOL_CALLS_TYPE))
+			.orElseGet(List::of);
 	}
 
 	@Override
@@ -377,6 +543,10 @@ class PostgresChatRepository implements ChatRepository {
 	}
 
 	private ChatMessage mapMessage(Record r) {
+		JSONB partsJson = r.get("content_parts", JSONB.class);
+		List<ChatContentPart> parts = partsJson == null || partsJson.data() == null
+			? List.of() : json.readValue(partsJson.data(), CONTENT_PARTS_TYPE);
+		Integer replyCount = r.get("reply_count", Integer.class);
 		return new ChatMessage(
 			r.get("id", UUID.class),
 			r.get("thread_id", UUID.class),
@@ -386,9 +556,11 @@ class PostgresChatRepository implements ChatRepository {
 			r.get("sender_agent_id", UUID.class),
 			r.get("sender_display_name", String.class),
 			r.get("reply_to_message_id", UUID.class),
+			replyCount == null ? 0 : replyCount,
 			r.get("run_id", UUID.class),
 			r.get("hop_depth", int.class),
 			r.get("body_text", String.class),
+			parts,
 			r.get("handoff_target_agent_id", UUID.class),
 			r.get("linked_task_id", UUID.class),
 			r.get("created_at", Instant.class)

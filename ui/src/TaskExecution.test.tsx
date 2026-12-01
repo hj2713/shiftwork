@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { NewTaskDialog, RunDetailDialog, TaskWorkspace } from './TaskWorkspace'
@@ -20,6 +20,39 @@ const task = {
   priority: 'MEDIUM', assignedAgentId: 'agent', assignedAgentName: 'Scout', activeRunId: null,
   activeRunStatus: null, linkedDocIds: [],
 }
+
+it('offers reauthorization from a failed run without rendering provider diagnostics', async () => {
+  const authPath = '/run/credentials/provider/auth.json'
+  vi.mocked(fetch).mockResolvedValue(Response.json({ ...manualRun, status: 'FAILED', failureKind: 'AUTH_EXPIRED',
+    failureMessage: `Sign-in expired for ${authPath}`, manualHandoffPacket: null, authKind: 'CLOUD_SIWC_OAUTH' }))
+  render(<RunDetailDialog token="fixture" companyId={company.id} runId="run" onClose={() => {}} />)
+  expect(await screen.findByRole('link', { name: 'Open connections' })).toHaveAttribute('href', '/companies/company/settings/connections')
+  expect(screen.getByText(/connection needs reauthorization/)).toBeVisible()
+  expect(screen.getByText('Cloud ChatGPT subscription')).toBeVisible()
+  expect(screen.queryByText(authPath, { exact: false })).toBeNull()
+})
+
+it('updates the task workspace from waiting for a slot to a ready branch without reopening the task', async () => {
+  vi.useFakeTimers()
+  const workspace = { mode: 'SHIFTWORK_MANAGED', state: 'WAITING_SLOT', baseBranch: 'main' }
+  let runReads = 0
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const path = String(input)
+    if (path.endsWith('/tasks/task')) return Response.json({ ...task, activeRunId: 'run', activeRunStatus: 'AWAITING_LOCAL_RUNNER' })
+    if (path.endsWith('/agents/agent')) return Response.json({ id: 'agent', status: 'ACTIVE' })
+    if (path.endsWith('/runs/run')) return Response.json({ ...manualRun, status: 'AWAITING_LOCAL_RUNNER',
+      workspace: ++runReads === 1 ? workspace : { ...workspace, state: 'READY', runBranch: 'shiftwork/run/run', baseCommitSha: '1234567890abcdef' } })
+    throw new Error('Unhandled fixture URL')
+  })
+  render(<TaskWorkspace token="fixture" company={company} taskId="task" />)
+  await act(async () => {})
+  expect(screen.getByText('Waiting for workspace slot')).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Open local runners' })).toBeNull()
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  expect(screen.getByText('Isolated workspace ready')).toBeVisible()
+  expect(screen.getByText('shiftwork/run/run')).toBeVisible()
+  expect(screen.getByText('1234567890ab')).toHaveAttribute('title', '1234567890abcdef')
+})
 
 it.each([null, undefined])('omits the source-message action on tasks with sourceChat %s', async (sourceChat) => {
   vi.mocked(fetch).mockImplementation(async (input) => Response.json(String(input).endsWith('/tasks/task')
@@ -82,7 +115,7 @@ it('sends a local schedule as an instant and saves selected company document IDs
   render(<NewTaskDialog token="fixture" companyId={company.id} agents={[{ id: 'agent', name: 'Scout', status: 'ACTIVE' } as Agent]}
     onClose={() => {}} onSaved={() => {}} />)
   await user.type(screen.getByLabelText('Title'), 'Scheduled task')
-  await user.selectOptions(screen.getByLabelText('Assigned agent'), 'agent')
+  await user.selectOptions(screen.getByLabelText('Assignee'), 'AGENT:agent')
   fireEvent.change(screen.getByLabelText('Schedule for'), { target: { value: '2030-06-01T09:00' } })
   await user.click(await screen.findByRole('checkbox', { name: 'Release notes' }))
   await user.click(screen.getByRole('button', { name: 'Create task' }))
@@ -110,4 +143,14 @@ it('keeps the stored schedule and links when an unrelated edit is saved', async 
   await waitFor(() => expect(requests).toHaveLength(1))
   expect(requests[0]).not.toHaveProperty('dueAt')
   expect(requests[0]).not.toHaveProperty('linkedDocIds')
+})
+
+it('shows the run failure even when the workspace state is failed', async () => {
+  vi.mocked(fetch).mockResolvedValue(Response.json({
+    ...manualRun, status: 'FAILED', failureKind: 'QUOTA_EXHAUSTED', failureMessage: 'Provider quota exhausted.',
+    workspace: { mode: 'SHIFTWORK_MANAGED', state: 'FAILED' },
+  }))
+  render(<RunDetailDialog token="fixture" companyId={company.id} runId="run" onClose={() => {}} />)
+  expect(await screen.findByText('Provider quota exhausted.', { exact: false })).toBeVisible()
+  expect(screen.getByText('Workspace failed')).toBeVisible()
 })

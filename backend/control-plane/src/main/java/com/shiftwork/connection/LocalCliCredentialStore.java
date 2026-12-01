@@ -87,6 +87,11 @@ public class LocalCliCredentialStore {
 
 	public CliExecOutcome executeRun(CliKind kind, UUID connectionId, RunnerProtocol.RunPayload payload,
 		BooleanSupplier cancelRequested, Consumer<String> lineSink) {
+		return executeRun(kind, connectionId, null, payload, cancelRequested, lineSink);
+	}
+
+	public CliExecOutcome executeRun(CliKind kind, UUID connectionId, Path workingDirectory,
+		RunnerProtocol.RunPayload payload, BooleanSupplier cancelRequested, Consumer<String> lineSink) {
 		if (!isAvailable(kind)) {
 			return CliExecOutcome.failed(RunFailureKind.CAPABILITY_UNSUPPORTED,
 				"Local " + kind.displayName() + " execution is disabled on this server.");
@@ -96,7 +101,7 @@ public class LocalCliCredentialStore {
 			return CliExecOutcome.failed(RunFailureKind.CAPABILITY_UNSUPPORTED,
 				"No local CLI adapter registered for " + kind.displayName() + ".");
 		}
-		return adapter.execute(connectionDir(kind, connectionId), payload, cancelRequested, lineSink);
+		return adapter.execute(connectionDir(kind, connectionId), workingDirectory, payload, cancelRequested, lineSink);
 	}
 
 	public Path prepareAttemptHome(CliKind kind, UUID attemptId) {

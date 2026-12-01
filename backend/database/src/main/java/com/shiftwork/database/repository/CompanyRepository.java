@@ -29,6 +29,12 @@ public interface CompanyRepository extends ShiftworkRepository {
 
 	record EmergencyPauseState(UUID companyId, boolean paused, String reason, Instant pausedAt, int cancelledRuns) {}
 
+	record CompanyMember(UUID id, UUID userId, String displayName, String email, String role) {
+		public CompanyMember(UUID id, String displayName, String email, String role) {
+			this(id, id, displayName, email, role);
+		}
+	}
+
 	default boolean isEmergencyPaused(UUID companyId) {
 		return false;
 	}
@@ -41,4 +47,11 @@ public interface CompanyRepository extends ShiftworkRepository {
 		return Optional.of(new EmergencyPauseState(companyId, paused, reason, paused ? Instant.now() : null, 0));
 	}
 
+	default List<CompanyMember> listMembers(UUID companyId) {
+		return List.of();
+	}
+
+	default boolean isMember(UUID companyId, UUID userId) {
+		return false;
+	}
 }

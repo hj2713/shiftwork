@@ -13,6 +13,7 @@ import type {
 import { ActionError, Badge, codeDate, Dialog, labelFor, LoadError, useAction } from './WorkspaceControls'
 import { copyText, errorMessage, useResource } from './workspaceData'
 import { PersonalTools } from './PersonalTools'
+import { connectionModeLabel, connectionVerificationFeedback, isPairedSubscription, reauthorizationHint } from './connectionPresentation'
 
 export const providerLabels: Record<ProviderKind, string> = {
   OPENAI: 'OpenAI', ANTHROPIC: 'Anthropic', GEMINI: 'Gemini / Antigravity', MANUAL: 'Manual handoff',
@@ -150,12 +151,15 @@ function ConnectionCard({ token, connection, reconnect, onEdit, onChanged }: {
   const [feedback, setFeedback] = useState('')
   const [removing, setRemoving] = useState(false)
   const capabilities = Object.entries(capabilityLabels).filter(([key]) => connection.capabilities[key as keyof typeof capabilityLabels])
+  const needsReauth = connection.health === 'NEEDS_REAUTH'
+  const canRotate = connection.authKind === 'SERVER_API_KEY'
 
   return <li className="work-row work-row--stack">
     <div className="work-heading"><div><h3>{connection.label}</h3>
-      <p className="work-meta">{[providerLabels[connection.provider], authLabels[connection.authKind], connection.runnerName].filter(Boolean).join(' · ')}</p></div>
-      <Badge value={labelFor(connection.health)} tone={connection.health === 'HEALTHY' ? 'success' : 'warning'} />
+      <p className="work-meta">{[providerLabels[connection.provider], connectionModeLabel(connection.authKind, Boolean(connection.runnerId)), connection.runnerName].filter(Boolean).join(' · ')}</p></div>
+      <Badge value={needsReauth ? 'Reauthorization required' : labelFor(connection.health)} tone={connection.health === 'HEALTHY' ? 'success' : 'warning'} />
     </div>
+    {needsReauth && <p className="work-warning" role="status">{reauthorizationHint(connection, Boolean(reconnect))}</p>}
     {connection.maskedKeyLast4 && connection.authKind === 'SERVER_API_KEY' && <p className="mono work-meta">Key ending in ••••{connection.maskedKeyLast4}</p>}
     {capabilities.length > 0 && <div className="work-actions">{capabilities.map(([key, name]) => <Badge key={key} value={name} />)}</div>}
     {connection.authKind === 'CLOUD_SIWC_OAUTH' && <div className="work-meta">
@@ -163,15 +167,16 @@ function ConnectionCard({ token, connection, reconnect, onEdit, onChanged }: {
       {connection.capabilities.supportsFileUpload === false && <p>File uploads are unavailable for this connection.</p>}
     </div>}
     <div className="work-actions">
-      {reconnect && connection.health === 'NEEDS_REAUTH' && <button className="primary-button" type="button" disabled={action.busy}
-        onClick={() => void action.run(reconnect, ({ authorizeUrl }) => window.location.assign(authorizeUrl))}>Reconnect</button>}
+      {reconnect && needsReauth && <button className="primary-button" type="button" disabled={action.busy}
+        onClick={() => void action.run(reconnect, ({ authorizeUrl }) => window.location.assign(authorizeUrl),
+          'Could not start ChatGPT sign-in. Try reconnecting again.')}>Reconnect</button>}
       <button className="action-button" type="button" disabled={action.busy || connection.health === 'DISABLED'}
         onClick={() => void action.run(() => verifyConnection(token, connection.id), (result) => {
-          setFeedback(result.message)
+          setFeedback(result.health === 'NEEDS_REAUTH' ? '' : connectionVerificationFeedback[result.health])
           onChanged({ ...connection, health: result.health, lastVerifiedAt: result.verifiedAt })
-        })}>Verify connection</button>
+        }, 'Could not verify this connection. Try again.')}>Verify connection</button>
       <button className="action-button" type="button" disabled={action.busy} onClick={onEdit}>Edit connection</button>
-      {connection.authKind === 'SERVER_API_KEY' && <button className="action-button" type="button" disabled={action.busy} onClick={onEdit}>Rotate key</button>}
+      {canRotate && <button className={needsReauth ? 'primary-button' : 'action-button'} type="button" disabled={action.busy} onClick={onEdit}>Rotate key</button>}
       <button className="action-button" type="button" disabled={action.busy} onClick={() => setRemoving(true)}>Remove connection</button>
     </div>
     {feedback && <p role="status">{feedback}</p>}
@@ -200,12 +205,16 @@ function ConnectionEditor({ token, companyId, shared, connection, capabilities, 
   const action = useAction()
   const secret = useRef<HTMLInputElement>(null)
 
-  const localCliChoice: LocalSubscriptionProvider | undefined = !connection && auth === 'LOCAL_CLAUDE_SUBSCRIPTION'
-    ? 'claude' : !connection && auth === 'LOCAL_ANTIGRAVITY_SUBSCRIPTION' ? 'antigravity' : undefined
+  const localCliChoice: LocalSubscriptionProvider | undefined = connection || useRemoteRunner ? undefined
+    : auth === 'LOCAL_CLAUDE_SUBSCRIPTION' && capabilities.localClaudeLoginAvailable ? 'claude'
+      : auth === 'LOCAL_ANTIGRAVITY_SUBSCRIPTION' && capabilities.localAntigravityLoginAvailable ? 'antigravity' : undefined
+  const browserSignInAvailable = auth === 'LOCAL_CHATGPT_SUBSCRIPTION' ? capabilities.localChatGptLoginAvailable
+    : auth === 'LOCAL_CLAUDE_SUBSCRIPTION' ? capabilities.localClaudeLoginAvailable
+      : auth === 'LOCAL_ANTIGRAVITY_SUBSCRIPTION' && capabilities.localAntigravityLoginAvailable
   const localDeviceSignIn = !connection && auth === 'LOCAL_CHATGPT_SUBSCRIPTION' && capabilities.localChatGptLoginAvailable && !useRemoteRunner
   const localInlineSignIn = localDeviceSignIn || Boolean(localCliChoice)
   const cloudOAuth = !connection && auth === 'CLOUD_SIWC_OAUTH'
-  const needsRunner = !connection && ((auth === 'LOCAL_API_KEY') || (auth === 'LOCAL_CHATGPT_SUBSCRIPTION' && !localDeviceSignIn))
+  const needsRunner = !connection && (auth === 'LOCAL_API_KEY' || (isPairedSubscription(auth) && !localInlineSignIn))
   const runners = useResource(useCallback((signal) => needsRunner ? fetchRunners(token, companyId, signal) : Promise.resolve([]), [token, companyId, needsRunner]))
   const online = runners.state.status === 'ready' ? runners.state.data.filter((runner) =>
     runner.status === 'ONLINE' && runner.detectedProviders.includes(provider) && runner.supportedAuthKinds.includes(auth)) : []
@@ -265,15 +274,9 @@ function ConnectionEditor({ token, companyId, shared, connection, capabilities, 
         }}>
           <option value="SERVER_API_KEY">Server API key</option>
           {capabilities.cloudChatGptOAuthAvailable && <option value="CLOUD_SIWC_OAUTH">Cloud ChatGPT subscription</option>}
-          <option value="LOCAL_CHATGPT_SUBSCRIPTION">
-            {capabilities.localChatGptLoginAvailable ? 'ChatGPT subscription (this device)' : 'Local ChatGPT subscription'}
-          </option>
-          {capabilities.localClaudeLoginAvailable && (
-            <option value="LOCAL_CLAUDE_SUBSCRIPTION">Claude subscription (this device)</option>
-          )}
-          {capabilities.localAntigravityLoginAvailable && (
-            <option value="LOCAL_ANTIGRAVITY_SUBSCRIPTION">Antigravity subscription (this device)</option>
-          )}
+          <option value="LOCAL_CHATGPT_SUBSCRIPTION">Local ChatGPT subscription</option>
+          <option value="LOCAL_CLAUDE_SUBSCRIPTION">Local Claude subscription</option>
+          <option value="LOCAL_ANTIGRAVITY_SUBSCRIPTION">Local Antigravity subscription</option>
           <option value="LOCAL_API_KEY">Local API key</option>
         </select></label>}
         {shared && <p className="work-meta">Personal subscriptions can only be used by their owner. Add a company API key for shared agent pools.</p>}
@@ -298,12 +301,6 @@ function ConnectionEditor({ token, companyId, shared, connection, capabilities, 
           <button className="primary-button" type="button" disabled={!capabilities.localCodexCliAvailable}
             onClick={() => onConnectChatGpt('local')}>Sign in with ChatGPT</button>
         </div>
-        <details onToggle={(event) => {
-          if ((event.currentTarget as HTMLDetailsElement).open) setUseRemoteRunner(true)
-        }}>
-          <summary>Use a paired remote runner instead</summary>
-          <p className="work-meta">Pair a separate device in Settings → Runners to execute on another machine.</p>
-        </details>
       </div>}
       {localCliChoice && <div className="work-stack">
         <p>Sign in with your {localCliChoice === 'claude' ? 'Claude' : 'Google Antigravity'} subscription on this machine. No terminal commands required.</p>
@@ -320,6 +317,9 @@ function ConnectionEditor({ token, companyId, shared, connection, capabilities, 
           </button>
         </div>
       </div>}
+      {localInlineSignIn && <div><button className="action-button" type="button" onClick={() => setUseRemoteRunner(true)}>
+        Use a paired remote runner instead
+      </button></div>}
       {needsRunner && <>
         {runners.state.status === 'loading' && <p role="status">Checking local runners…</p>}
         {runners.state.status === 'error' && <LoadError error={runners.state.error} onRetry={runners.reload} />}
@@ -332,9 +332,9 @@ function ConnectionEditor({ token, companyId, shared, connection, capabilities, 
             ? 'No online runner with ChatGPT sign-in detected. Pair a runner in Settings → Runners.'
             : `Pair or start a local runner with ${providerLabels[provider]} available.`}</p>
             <button className="action-button" type="button" onClick={() => setPairing(true)}>Pair local runner</button></div>)}
-        {auth === 'LOCAL_CHATGPT_SUBSCRIPTION' && capabilities.localChatGptLoginAvailable && (
+        {browserSignInAvailable && useRemoteRunner && (
           <button type="button" className="text-button" onClick={() => setUseRemoteRunner(false)}>
-            Back to browser ChatGPT sign-in
+            Back to sign-in on this device
           </button>
         )}
       </>}

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { updateCompany } from './api'
+import { CompanyGitWorkspace } from './CompanyGitWorkspace'
+import { CompanyTaskTypesSection } from './CompanyTaskTypesSection'
 import {
   COMPANY_GOAL_MAX,
   COMPANY_NAME_MAX,
@@ -282,6 +284,8 @@ export function CompanySettings({
         </form>
       </section>
 
+      <CompanyGitWorkspace token={accessToken} companyId={company.id} />
+      <CompanyTaskTypesSection token={accessToken} companyId={company.id} />
       <section className="settings-meta" aria-labelledby="workspace-details-heading">
         <h2 id="workspace-details-heading">Workspace record</h2>
         <dl className="meta-list">

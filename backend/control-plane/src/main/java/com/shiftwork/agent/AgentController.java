@@ -36,7 +36,12 @@ class AgentController {
 			var capabilities=new ArrayList<>(List.of("READ_DOCS"));
 			if (p.canPublishDocs()) capabilities.add("PUBLISH_DOCS");
 			if (p.canEditDocs()) capabilities.add("EDIT_DOCS");
-			if (p.canCreateTasks()) capabilities.add("CREATE_SUBTASKS");
+			if (p.taskCreationMode() == TaskCreationMode.PROPOSE_APPROVAL) {
+				capabilities.add("CREATE_SUBTASKS");
+				capabilities.add("PROPOSE_TASKS");
+			} else if (p.canCreateTasks()) {
+				capabilities.add("CREATE_SUBTASKS");
+			}
 			if (p.canWebSearch()) capabilities.add("WEB_SEARCH");
 			return new AgentDto(agent.id(),agent.companyId(),agent.responsibleUserId(),agent.responsibleUserLabel(),
 				agent.reportsToAgentId(),agent.reportsToAgentName(),s.roleType()==AgentSettings.Role.LEAD,capabilities,s,

@@ -42,14 +42,8 @@ public final class ClaudeCliAdapter extends AbstractCliAgentAdapter {
 	}
 
 	@Override
-	protected void applyEnvironment(Map<String, String> env, Path homeDir) {
-		ProcessUtils.prependStandardPath(env);
-		String absHome = homeDir.toAbsolutePath().toString();
-		env.put("HOME", absHome);
-		env.put("CLAUDE_CONFIG_DIR", absHome);
-		env.put("BROWSER", "true");
-		env.remove("ANTHROPIC_API_KEY");
-		env.remove("CLAUDE_CODE_OAUTH_TOKEN");
+	protected Map<String, String> providerEnvironmentOverrides(Path homeDir) {
+		return Map.of("CLAUDE_CONFIG_DIR", homeDir.toAbsolutePath().toString());
 	}
 
 	@Override
@@ -78,7 +72,7 @@ public final class ClaudeCliAdapter extends AbstractCliAgentAdapter {
 		if (binary == null) return false;
 		ProcessBuilder pb = new ProcessBuilder(binary, "auth", "status", "--json");
 		pb.redirectErrorStream(true);
-		applyEnvironment(pb.environment(), homeDir);
+		applyLoginEnvironment(pb.environment(), homeDir);
 		try {
 			Process process = pb.start();
 			String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

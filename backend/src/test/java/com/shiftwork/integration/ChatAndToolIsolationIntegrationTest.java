@@ -98,7 +98,16 @@ class ChatAndToolIsolationIntegrationTest {
 					return;
 				}
 				String reply;
-				if (body.contains("## Replying To") && body.contains("Original schedule: Tuesday")) {
+				if (body.contains("RICH_PARTS_TEST")) {
+					reply = "Revenue overview below:\n\n```shiftwork-part\n"
+						+ "{\"version\":1,\"id\":\"rev-1\",\"type\":\"chart\",\"title\":\"Weekly Revenue\","
+						+ "\"data\":{\"chartKind\":\"bar\",\"xKey\":\"week\",\"series\":[{\"key\":\"usd\",\"label\":\"USD\"}],"
+						+ "\"points\":[{\"week\":\"W1\",\"usd\":1200},{\"week\":\"W2\",\"usd\":1950}]},"
+						+ "\"provenance\":{\"sourceType\":\"RUN_OUTPUT\",\"runId\":\"00000000-0000-0000-0000-000000000001\"}}\n"
+						+ "```\n\nSummary complete.";
+				} else if (body.contains("NO_HANDOFF_REPLY")) {
+					reply = "Targeted reply without handoff.";
+				} else if (body.contains("## Replying To") && body.contains("Original schedule: Tuesday")) {
 					reply = "Confirmed reply context: moving Tuesday to Thursday.";
 				} else if (body.contains("Recent Gmail Messages")) {
 					reply = "Found your invoice email from alice@gmail.com.";
@@ -523,6 +532,81 @@ class ChatAndToolIsolationIntegrationTest {
 		assertEquals("RUNNING", stoppingSingle.get("status").asString());
 		assertTrue(stoppingSingle.get("cancelRequested").asBoolean());
 		waitForRunStatus(owner, companyId, dmCancelId, slowRun3, "CANCELLED");
+	}
+
+	@Test
+	void supportsReplyThreadsPaginationAndPersistedRichContentParts() throws Exception {
+		String owner = bearer();
+		String companyId = createCompany(owner, "TestThreadsAndParts");
+		postJson("/api/me/connections", owner, """
+			{"provider":"OPENAI","authKind":"SERVER_API_KEY","label":"OpenAI Key","secretValue":"sk-test-openai-rich","isDefault":true}
+			""", 201);
+
+		String alphaId = createAgent(owner, companyId, "Alpha", "Analyst");
+		String betaId = createAgent(owner, companyId, "Beta", "Designer");
+
+		var channel = postJson("/api/companies/" + companyId + "/chat/threads", owner, json.writeValueAsString(Map.of(
+			"threadKind", "COMPANY_CHANNEL",
+			"title", "Analytics Room",
+			"participantAgentIds", List.of(alphaId, betaId))), 201);
+		String channelId = channel.get("id").asString();
+
+		// 1. Multi-agent prompt creates 2 direct replies sharing replyToMessageId = rootMsgId
+		var rootPost = postJson("/api/companies/" + companyId + "/chat/threads/" + channelId + "/messages",
+			owner, "{\"body\":\"@alpha @beta NO_HANDOFF_REPLY compare options\"}", 201);
+		String rootMsgId = rootPost.get("userMessage").get("id").asString();
+
+		JsonNode afterMulti = waitForMessages(owner, companyId, channelId, 3);
+		assertEquals(2, afterMulti.get(0).get("replyCount").asInt());
+		assertEquals(rootMsgId, afterMulti.get(1).get("replyToMessageId").asString());
+		assertEquals(rootMsgId, afterMulti.get(2).get("replyToMessageId").asString());
+
+		// 2. Reply targeting another reply (Beta's reply)
+		String betaReplyId = afterMulti.get(2).get("id").asString();
+		postJson("/api/companies/" + companyId + "/chat/threads/" + channelId + "/messages",
+			owner, json.writeValueAsString(Map.of(
+				"body", "@alpha RICH_PARTS_TEST",
+				"replyToMessageId", betaReplyId)), 201);
+
+		JsonNode allMsgs = waitForMessages(owner, companyId, channelId, 5);
+		JsonNode followUpHuman = allMsgs.get(3);
+		JsonNode richAgentReply = allMsgs.get(4);
+		assertEquals(betaReplyId, followUpHuman.get("replyToMessageId").asString());
+		assertEquals(followUpHuman.get("id").asString(), richAgentReply.get("replyToMessageId").asString());
+
+		// Verify rich contentParts persisted with server-bound provenance and clean bodyText fallback
+		assertEquals(3, richAgentReply.get("contentParts").size());
+		assertEquals("text", richAgentReply.get("contentParts").get(0).get("type").asString());
+		assertEquals("chart", richAgentReply.get("contentParts").get(1).get("type").asString());
+		assertEquals("rev-1", richAgentReply.get("contentParts").get(1).get("id").asString());
+		assertEquals("text", richAgentReply.get("contentParts").get(2).get("type").asString());
+		assertEquals(richAgentReply.get("runId").asString(),
+			richAgentReply.get("contentParts").get(1).get("provenance").get("runId").asString());
+		assertTrue(richAgentReply.get("bodyText").asString().contains("Revenue overview below:"));
+		assertFalse(richAgentReply.get("bodyText").asString().contains("shiftwork-part"));
+
+		// 3. Direct-replies endpoint & pagination (beforeSeq + aroundMessageId)
+		JsonNode repliesResp = getJson("/api/companies/" + companyId + "/chat/threads/" + channelId
+			+ "/messages/" + rootMsgId + "/replies", owner, 200);
+		assertEquals(rootMsgId, repliesResp.get("parent").get("id").asString());
+		assertEquals(2, repliesResp.get("totalReplies").asInt());
+		assertEquals(2, repliesResp.get("replies").size());
+		assertFalse(repliesResp.get("hasMore").asBoolean());
+
+		JsonNode beforePage = getJson("/api/companies/" + companyId + "/chat/threads/" + channelId
+			+ "/messages?beforeSeq=4&limit=2", owner, 200);
+		assertEquals(2, beforePage.size());
+		assertEquals(2L, beforePage.get(0).get("seq").asLong());
+		assertEquals(3L, beforePage.get(1).get("seq").asLong());
+
+		JsonNode anchored = getJson("/api/companies/" + companyId + "/chat/threads/" + channelId
+			+ "/messages?aroundMessageId=" + betaReplyId + "&limit=3", owner, 200);
+		assertEquals(3, anchored.size());
+		boolean containsAnchor = false;
+		for (JsonNode m : anchored) {
+			if (betaReplyId.equals(m.get("id").asString())) containsAnchor = true;
+		}
+		assertTrue(containsAnchor);
 	}
 
 	private void waitForRunStatus(String bearer, String companyId, String threadId, String runId, String expectedStatus)

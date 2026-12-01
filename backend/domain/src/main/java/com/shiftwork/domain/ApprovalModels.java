@@ -12,7 +12,10 @@ public final class ApprovalModels {
 		EXTERNAL_SEND,
 		PUBLISH_DOC,
 		EXECUTE_PLAN,
-		SPEND_OVERRIDE
+		SPEND_OVERRIDE,
+		CREATE_TASK,
+		CREATE_SUBTASKS,
+		TOOL_PERMISSION
 	}
 
 	public enum ApprovalStatus {
@@ -41,6 +44,22 @@ public final class ApprovalModels {
 		ApprovalStatus status,
 		Instant requestedAt,
 		String decidedByLabel,
-		Instant decidedAt
-	) {}
+		Instant decidedAt,
+		UUID approvedTaskId,
+		String acpSelectedOptionId
+	) {
+		public ApprovalRequest(UUID id, UUID companyId, UUID agentId, String agentName, UUID taskId, UUID runId,
+			ApprovalActionKind actionKind, String summary, Object payloadDiffJson, String riskTier,
+			ApprovalStatus status, Instant requestedAt, String decidedByLabel, Instant decidedAt, UUID approvedTaskId) {
+			this(id, companyId, agentId, agentName, taskId, runId, actionKind, summary, payloadDiffJson,
+				riskTier, status, requestedAt, decidedByLabel, decidedAt, approvedTaskId, null);
+		}
+
+		public ApprovalRequest(UUID id, UUID companyId, UUID agentId, String agentName, UUID taskId, UUID runId,
+			ApprovalActionKind actionKind, String summary, Object payloadDiffJson, String riskTier,
+			ApprovalStatus status, Instant requestedAt, String decidedByLabel, Instant decidedAt) {
+			this(id, companyId, agentId, agentName, taskId, runId, actionKind, summary, payloadDiffJson,
+				riskTier, status, requestedAt, decidedByLabel, decidedAt, null, null);
+		}
+	}
 }

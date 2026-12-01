@@ -26,7 +26,7 @@ const channel: ChatThreadDetail = {
 function makeMessage(changes: Partial<ChatMessage> = {}): ChatMessage {
   return {
     id: 'message', threadId: 'channel', seq: 1, senderKind: 'HUMAN', senderUserId: 'owner', senderAgentId: null,
-    senderDisplayName: 'Taylor', replyToMessageId: null, runId: null, hopDepth: 0, bodyText: 'Hello',
+    senderDisplayName: 'Taylor', replyToMessageId: null, replyCount: 0, runId: null, hopDepth: 0, bodyText: 'Hello', contentParts: [],
     handoffTargetAgentId: null, linkedTaskId: null, createdAt: fixtureDate, ...changes,
   }
 }
@@ -170,6 +170,9 @@ it('creates a channel, targets a mention, and converts a message into a linked t
   expect(screen.getByLabelText('Agents who will respond')).toHaveTextContent('Scout')
   await user.click(screen.getByRole('button', { name: 'Send' }))
   expect(await screen.findByRole('button', { name: 'Turn into task' })).toBeVisible()
+  const mention = screen.getByLabelText('Mentioned agent Scout')
+  expect(mention).toHaveTextContent('@Scout')
+  expect(mention.querySelector('svg.agent-avatar')).not.toBeNull()
   expect(screen.getByText('Queued')).toBeVisible()
   expect(request).toHaveBeenCalledWith(`${base}/chat/threads/channel/messages`, expect.objectContaining({
     method: 'POST', body: JSON.stringify({ body: '@scout Gather sources', targetAgentIds: ['agent'] }),
@@ -242,6 +245,41 @@ it('streams a run and tool, replaces the draft with the stored reply, and loads 
   expect(await within(screen.getByRole('dialog')).findByText('Stored execution output.')).toBeVisible()
 })
 
+it('upserts streamed rich parts and replaces them with the canonical persisted message', async () => {
+  const stream = streamingResponse()
+  const actor = { runId: 'rich-run', agentId: scout.id, agentName: 'Scout' }
+  const part = { id: 'metric-1', version: 1, type: 'metric_cards', title: 'Quarterly totals',
+    data: { cards: [{ label: 'Revenue', value: 24000, formattedValue: '$24,000' }] }, provenance: null }
+  const canonical = makeMessage({ id: 'rich-reply', seq: 2, senderKind: 'AGENT', senderUserId: null,
+    senderAgentId: scout.id, senderDisplayName: 'Scout', runId: actor.runId, bodyText: 'Revenue: $24,000', contentParts: [part] })
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages')) return Response.json([makeMessage()])
+    if (url.pathname.endsWith('/stream')) return stream.response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" />)
+  await screen.findByText('Hello')
+  await act(async () => {
+    stream.emit('chat.run.started', { ...actor, parentRunId: null, traceId: actor.runId, hopDepth: 0,
+      status: 'RUNNING', cancelRequested: false, timestamp: fixtureDate })
+    stream.emit('chat.run.token', { ...actor, sequence: 1, text: 'Before chart. ' })
+    stream.emit('chat.run.part', { ...actor, messageId: null, partId: part.id, order: 0, state: 'COMPLETE', part })
+    stream.emit('chat.run.part', { ...actor, messageId: null, partId: part.id, order: 0, state: 'COMPLETE', part })
+    stream.emit('chat.run.token', { ...actor, sequence: 2, text: 'After chart.' })
+  })
+  expect(screen.getAllByText('$24,000')).toHaveLength(1)
+  const liveBubble = screen.getByText('$24,000').closest('.chat-bubble') as HTMLElement
+  const renderedParts = liveBubble.querySelectorAll('.work-prose > *')
+  expect(renderedParts).toHaveLength(3)
+  expect(renderedParts[0]).toHaveTextContent('Before chart.')
+  expect(renderedParts[1]).toHaveTextContent('$24,000')
+  expect(renderedParts[2]).toHaveClass('chat-markdown')
+  await act(async () => stream.emit('chat.run.completed', { ...actor, status: 'SUCCEEDED', message: canonical, failureMessage: null }))
+  expect(screen.getAllByText('$24,000')).toHaveLength(1)
+})
+
 it('renders agent Markdown and sends a restored draft as a reply', async () => {
   const user = userEvent.setup()
   const clipboard = vi.spyOn(navigator.clipboard, 'writeText')
@@ -281,6 +319,182 @@ it('renders agent Markdown and sends a restored draft as a reply', async () => {
   await waitFor(() => expect(request).toHaveBeenCalledWith(`${base}/chat/threads/channel/messages`, expect.objectContaining({
     method: 'POST', body: JSON.stringify({ body: 'Follow up', replyToMessageId: 'agent-reply' }),
   })))
+})
+
+it('opens nested replies in a thread pane and targets the selected reply', async () => {
+  const user = userEvent.setup()
+  const parent = makeMessage({ id: 'parent', bodyText: 'Review the report' })
+  const reply = makeMessage({ id: 'reply', seq: 2, senderKind: 'AGENT', senderDisplayName: 'Scout',
+    senderUserId: null, senderAgentId: scout.id, replyToMessageId: parent.id, bodyText: 'I found the data.' })
+  const nested = makeMessage({ id: 'nested', seq: 3, senderKind: 'AGENT', senderDisplayName: 'Writer',
+    senderUserId: null, senderAgentId: writer.id, replyToMessageId: reply.id, bodyText: 'I will draft it.' })
+  const request = vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages') && init?.method === 'POST') return Response.json({
+      userMessage: makeMessage({ id: 'thread-follow-up', seq: 4, replyToMessageId: reply.id, bodyText: 'Thanks, Scout.' }),
+      triggeredRuns: [],
+    })
+    if (url.pathname.endsWith('/messages')) return Response.json([parent, reply, nested])
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" />)
+  const parentBubble = (await screen.findByText('Review the report')).closest('.chat-bubble') as HTMLElement
+  expect(screen.getAllByText('I found the data.')).toHaveLength(1)
+  expect(screen.getAllByText('I will draft it.')).toHaveLength(1)
+  await user.click(within(parentBubble).getByRole('button', { name: '2 replies · Open thread' }))
+  const pane = screen.getByRole('complementary', { name: 'Replies to Taylor' })
+  expect(within(pane).getByText('I found the data.')).toBeVisible()
+  expect(within(pane).getByText('I will draft it.')).toBeVisible()
+  expect(screen.getAllByText('I found the data.')).toHaveLength(1)
+  await user.click(within(pane).getAllByRole('button', { name: 'Reply' })[1])
+  expect(within(pane).getByText('Replying to Scout')).toBeVisible()
+  await user.type(within(pane).getByRole('textbox', { name: 'Thread reply' }), 'Thanks, Scout.')
+  await user.click(within(pane).getByRole('button', { name: 'Send reply' }))
+  await waitFor(() => expect(request).toHaveBeenCalledWith(`${base}/chat/threads/channel/messages`, expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ body: 'Thanks, Scout.', replyToMessageId: reply.id }),
+  })))
+  expect(within(pane).getByText('I found the data.')).toBeVisible()
+})
+
+it('opens a linked reply in its thread instead of duplicating it in the timeline', async () => {
+  const parent = makeMessage({ id: 'parent', bodyText: 'Original request' })
+  const reply = makeMessage({ id: 'reply', seq: 2, senderKind: 'AGENT', senderDisplayName: 'Scout',
+    senderUserId: null, senderAgentId: scout.id, replyToMessageId: parent.id, bodyText: 'Agent reply' })
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages')) return Response.json([parent, reply])
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" messageId="reply" />)
+  const pane = await screen.findByRole('complementary', { name: 'Replies to Taylor' })
+  expect(within(pane).getByText('Agent reply')).toBeVisible()
+  expect(screen.getAllByText('Agent reply')).toHaveLength(1)
+  expect(document.getElementById('message-reply')).toHaveAttribute('data-highlighted', 'true')
+})
+
+it('previews three replies and reveals the rest in the side pane', async () => {
+  const user = userEvent.setup()
+  const root = makeMessage({ id: 'root', bodyText: 'Plan the launch' })
+  const replies = Array.from({ length: 5 }, (_, index) => makeMessage({
+    id: `reply-${index}`, seq: index + 2, replyToMessageId: index === 0 ? root.id : `reply-${index - 1}`,
+    senderKind: 'AGENT', senderDisplayName: 'Scout', senderUserId: null, senderAgentId: scout.id,
+    bodyText: `Thread answer ${index + 1}`,
+  }))
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages')) return Response.json([root, ...replies])
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" />)
+  const bubble = (await screen.findByText('Plan the launch')).closest('.chat-bubble') as HTMLElement
+  expect(within(bubble).getByText('Thread answer 3')).toBeVisible()
+  expect(within(bubble).queryByText('Thread answer 4')).not.toBeInTheDocument()
+  await user.click(within(bubble).getByRole('button', { name: 'View all 5 replies' }))
+  const pane = screen.getByRole('complementary', { name: 'Replies to Taylor' })
+  expect(within(pane).getByText('Thread answer 5')).toBeVisible()
+  expect(screen.getAllByText('Thread answer 1')).toHaveLength(1)
+})
+
+it('loads missing direct replies from the backend when the thread opens', async () => {
+  const user = userEvent.setup()
+  const parent = makeMessage({ id: 'parent', bodyText: 'Review the report', replyCount: 2 })
+  const first = makeMessage({ id: 'first', seq: 2, replyToMessageId: parent.id, bodyText: 'First reply' })
+  const second = makeMessage({ id: 'second', seq: 3, replyToMessageId: parent.id, bodyText: 'Second reply' })
+  const request = vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages/parent/replies')) return Response.json({
+      parent, replies: [first, second], totalReplies: 2, hasMore: false, nextAfterSeq: null,
+    })
+    if (url.pathname.endsWith('/messages')) return Response.json([parent, first])
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" />)
+  const parentBubble = (await screen.findByText('Review the report')).closest('.chat-bubble') as HTMLElement
+  await user.click(within(parentBubble).getByRole('button', { name: '2 replies · Open thread' }))
+  expect(await within(screen.getByRole('complementary', { name: 'Replies to Taylor' })).findByText('Second reply')).toBeVisible()
+  expect(request.mock.calls.some(([input]) => String(input).includes('/messages/parent/replies?limit=200'))).toBe(true)
+})
+
+it('filters the mention picker by agent role and shows the recipient before send', async () => {
+  const user = userEvent.setup()
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages')) return Response.json([])
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" />)
+  await user.click(await screen.findByRole('button', { name: 'Mention agent' }))
+  await user.type(screen.getByRole('textbox', { name: 'Search agents to mention' }), 'Editor')
+  const options = screen.getByRole('listbox', { name: 'Agents to mention' })
+  expect(within(options).queryByRole('option', { name: /Scout/ })).not.toBeInTheDocument()
+  await user.click(within(options).getByRole('option', { name: /Writer @writer/ }))
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('@writer ')
+  expect(screen.getByLabelText('Agents who will respond')).toHaveTextContent('Writer')
+})
+
+it('renders structured chart and table parts through assistant-ui data UI', async () => {
+  const rich = makeMessage({ id: 'rich', senderKind: 'AGENT', senderDisplayName: 'Scout', senderUserId: null,
+    senderAgentId: scout.id, bodyText: 'Quarterly summary', contentParts: [
+      { id: 'intro', version: 1, type: 'text', title: null, data: { format: 'markdown', text: 'Quarterly summary' }, provenance: null },
+      { id: 'chart', version: 1, type: 'chart', title: 'Revenue by quarter', provenance: null,
+        data: { chartKind: 'bar', xKey: 'quarter', series: [{ key: 'revenue', label: 'Revenue' }],
+          points: [{ quarter: 'Q1', revenue: 18 }, { quarter: 'Q2', revenue: 24 }] } },
+      { id: 'table', version: 1, type: 'table', title: 'Q4 summary', provenance: null,
+        data: { columns: [{ key: 'metric', label: 'Metric' }, { key: 'value', label: 'Value' }],
+          rows: [{ metric: 'Revenue', value: '24M' }] } },
+      { id: 'media', version: 1, type: 'image', title: 'Preview', provenance: null,
+        data: { mediaId: 'media-id', url: '/api/companies/company/chat/media/media-id', mimeType: 'image/png', alt: 'A preview' } },
+    ] })
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages')) return Response.json([rich])
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" />)
+  expect(await screen.findByRole('img', { name: /Revenue by quarter: Revenue 18, 24/ })).toBeVisible()
+  expect(within(screen.getByRole('heading', { name: 'Q4 summary' }).closest('.chat-visual-widget') as HTMLElement)
+    .getByRole('table')).toHaveTextContent('Revenue24M')
+  expect(screen.getByText(/Image preview available when media storage is enabled/)).toBeVisible()
+  expect(screen.queryByRole('img', { name: 'A preview' })).not.toBeInTheDocument()
+})
+
+it('renders dashboard children and falls back for an unsupported content version', async () => {
+  const dashboard = makeMessage({ id: 'dashboard', senderKind: 'AGENT', senderUserId: null, senderAgentId: scout.id,
+    bodyText: 'Dashboard summary', contentParts: [{ id: 'dash', version: 1, type: 'dashboard', title: 'Quarterly dashboard',
+      provenance: null, data: { columns: 2, gap: 'md', children: [
+        { id: 'metrics', version: 1, type: 'metric_cards', title: 'Totals', provenance: null,
+          data: { cards: [{ label: 'Revenue', value: 24000, formattedValue: '$24,000' }] } },
+        { id: 'trend', version: 1, type: 'chart', title: 'Trend', provenance: null,
+          data: { chartKind: 'line', xKey: 'quarter', series: [{ key: 'sales', label: 'Sales' }, { key: 'cost', label: 'Cost' }],
+            points: [{ quarter: 'Q1', sales: 18, cost: 10 }, { quarter: 'Q2', sales: 24, cost: 12 }] } },
+      ] } }] })
+  const future = makeMessage({ id: 'future', seq: 2, senderKind: 'AGENT', senderUserId: null, senderAgentId: scout.id,
+    bodyText: 'Readable fallback', contentParts: [{ id: 'future-part', version: 2, type: 'chart', title: 'Future chart',
+      data: {}, provenance: null }] })
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (url.pathname.endsWith('/messages')) return Response.json([dashboard, future])
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" threadId="channel" />)
+  expect(await screen.findByRole('region', { name: 'Quarterly dashboard' })).toHaveTextContent('$24,000')
+  expect(screen.getByRole('img', { name: /Trend: Sales 18, 24; Cost 10, 12/ })).toBeVisible()
+  expect(screen.getByText('Readable fallback')).toBeVisible()
+  expect(screen.queryByText('Future chart')).not.toBeInTheDocument()
 })
 
 it('keeps a failed run visible and links its trace after streaming ends', async () => {

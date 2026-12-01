@@ -1,7 +1,11 @@
 package com.shiftwork.run;
 
+import com.shiftwork.task.TaskClarificationService;
+import com.shiftwork.task.TaskWakeupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -14,10 +18,21 @@ class RunDispatcher {
 
 	private final RunService runs;
 	private final ServerRunExecutor serverRuns;
+	private final ObjectProvider<TaskWakeupService> wakeupsProvider;
+	private final ObjectProvider<TaskClarificationService> clarificationsProvider;
 
-	RunDispatcher(RunService runs, ServerRunExecutor serverRuns) {
+	@Autowired
+	RunDispatcher(RunService runs, ServerRunExecutor serverRuns,
+		ObjectProvider<TaskWakeupService> wakeupsProvider,
+		ObjectProvider<TaskClarificationService> clarificationsProvider) {
 		this.runs = runs;
 		this.serverRuns = serverRuns;
+		this.wakeupsProvider = wakeupsProvider;
+		this.clarificationsProvider = clarificationsProvider;
+	}
+
+	RunDispatcher(RunService runs, ServerRunExecutor serverRuns) {
+		this(runs, serverRuns, null, null);
 	}
 
 	@Scheduled(fixedDelayString = "${shiftwork.dispatch.interval-ms:4000}")
@@ -35,6 +50,22 @@ class RunDispatcher {
 			} catch (RuntimeException exception) {
 				LOG.warn("Run {} could not be dispatched ({})", run.runId(), exception.getClass().getSimpleName());
 			}
+		}
+		try {
+			TaskClarificationService clarService = clarificationsProvider == null ? null : clarificationsProvider.getIfAvailable();
+			if (clarService != null) {
+				clarService.escalatePendingUnavailableAgents(BATCH_SIZE);
+			}
+		} catch (RuntimeException exception) {
+			LOG.warn("Pending clarification escalation sweep failed ({})", exception.getClass().getSimpleName());
+		}
+		try {
+			TaskWakeupService wakeupService = wakeupsProvider == null ? null : wakeupsProvider.getIfAvailable();
+			if (wakeupService != null) {
+				wakeupService.dispatchDueWakeups(BATCH_SIZE);
+			}
+		} catch (RuntimeException exception) {
+			LOG.warn("Task wakeups could not be dispatched ({})", exception.getClass().getSimpleName());
 		}
 		try {
 			serverRuns.dispatchAvailable();

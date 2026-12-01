@@ -34,13 +34,8 @@ public final class AntigravityCliAdapter extends AbstractCliAgentAdapter {
 	}
 
 	@Override
-	protected void applyEnvironment(Map<String, String> env, Path homeDir) {
-		ProcessUtils.prependStandardPath(env);
-		env.put("HOME", homeDir.toAbsolutePath().toString());
-		env.put("BROWSER", "true");
-		env.remove("GEMINI_API_KEY");
-		env.remove("GOOGLE_API_KEY");
-		env.remove("GOOGLE_APPLICATION_CREDENTIALS");
+	protected Map<String, String> providerEnvironmentOverrides(Path homeDir) {
+		return Map.of();
 	}
 
 	@Override
@@ -70,7 +65,7 @@ public final class AntigravityCliAdapter extends AbstractCliAgentAdapter {
 		if (binary == null) return false;
 		ProcessBuilder pb = new ProcessBuilder(binary, "models");
 		pb.redirectErrorStream(true);
-		applyEnvironment(pb.environment(), homeDir);
+		applyLoginEnvironment(pb.environment(), homeDir);
 		try {
 			Process process = pb.start();
 			if (!process.waitFor(10, TimeUnit.SECONDS)) {

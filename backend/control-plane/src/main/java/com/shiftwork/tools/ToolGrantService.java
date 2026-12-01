@@ -95,6 +95,10 @@ public class ToolGrantService {
 	}
 
 	public Optional<MintedAgentCapabilities> mintRunCapabilities(UUID runId, UUID agentId) {
+		return mintRunCapabilities(runId, agentId, 900L);
+	}
+
+	public Optional<MintedAgentCapabilities> mintRunCapabilities(UUID runId, UUID agentId, long ttlSeconds) {
 		var effectiveOpt = repo.loadEffectiveGrants(agentId);
 		if (effectiveOpt.isEmpty()) return Optional.empty();
 		var effective = effectiveOpt.get();
@@ -103,9 +107,30 @@ public class ToolGrantService {
 			cached = toGrantedTools(effective);
 			capabilityTokens.cacheGrants(agentId, effective.permissionsVersion(), cached);
 		}
+		long effectiveTtl = Math.max(900L, ttlSeconds);
 		String token = capabilityTokens.mint(runId, effective.companyId(), effective.responsibleUserId(),
-			effective.agentId(), effective.permissionsVersion(), cached);
+			effective.agentId(), effective.permissionsVersion(), cached, effectiveTtl);
 		return Optional.of(new MintedAgentCapabilities(token, cached));
+	}
+
+	/**
+	 * Mints a short-lived D-129 capability token scoped to {@code (runId, companyId, ownerUserId, agentId)}
+	 * for Shiftwork company task tools even when the agent has zero external OAuth tool grants.
+	 */
+	public Optional<String> mintAgentRunToken(UUID runId, UUID agentId) {
+		return mintRunCapabilities(runId, agentId).map(MintedAgentCapabilities::capabilityToken);
+	}
+
+	public Optional<String> mintAgentRunToken(UUID runId, UUID agentId, long minTtlSeconds) {
+		return mintRunCapabilities(runId, agentId, minTtlSeconds).map(MintedAgentCapabilities::capabilityToken);
+	}
+
+	public Optional<UUID> findFirstGrantedConnectionId(UUID agentId, ToolKind toolKind) {
+		return repo.loadEffectiveGrants(agentId)
+			.flatMap(e -> e.grants().stream()
+				.filter(g -> g.toolKind() == toolKind)
+				.map(ToolGrantRepository.GrantedToolConnection::toolConnectionId)
+				.findFirst());
 	}
 
 	UUID resolveCompanyOwner(AuthenticatedUser user, UUID companyId) {
@@ -139,6 +164,12 @@ public class ToolGrantService {
 	void updateConnectionAccessToken(UUID connectionId, byte[] encAccess, byte[] accessIv,
 		Instant accessExpiresAt, byte[] encRefresh, byte[] refreshIv) {
 		repo.updateConnectionAccessToken(connectionId, encAccess, accessIv, accessExpiresAt, encRefresh, refreshIv);
+	}
+
+	boolean updateConnectionAccessTokenIfGeneration(UUID connectionId, long expectedGeneration, byte[] encAccess,
+		byte[] accessIv, Instant accessExpiresAt, byte[] encRefresh, byte[] refreshIv) {
+		return repo.updateConnectionAccessTokenIfGeneration(connectionId, expectedGeneration, encAccess, accessIv,
+			accessExpiresAt, encRefresh, refreshIv);
 	}
 
 	void markConnectionStatus(UUID connectionId, ToolConnectionStatus status) {

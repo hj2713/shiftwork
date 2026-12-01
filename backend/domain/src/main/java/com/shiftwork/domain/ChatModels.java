@@ -1,7 +1,10 @@
 package com.shiftwork.domain;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class ChatModels {
@@ -34,6 +37,30 @@ public final class ChatModels {
 		}
 	}
 
+	public record ContentProvenance(
+		String sourceType,
+		UUID runId,
+		UUID traceId,
+		ToolKind toolKind,
+		String accountLabel,
+		String label,
+		Instant capturedAt,
+		boolean verified
+	) {}
+
+	public record ChatContentPart(
+		String id,
+		int version,
+		String type,
+		String title,
+		Map<String, Object> data,
+		ContentProvenance provenance
+	) {
+		public ChatContentPart {
+			data = data == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(data));
+		}
+	}
+
 	public record ChatMessage(
 		UUID id,
 		UUID threadId,
@@ -43,13 +70,51 @@ public final class ChatModels {
 		UUID senderAgentId,
 		String senderDisplayName,
 		UUID replyToMessageId,
+		int replyCount,
 		UUID runId,
 		int hopDepth,
 		String bodyText,
+		List<ChatContentPart> contentParts,
 		UUID handoffTargetAgentId,
 		UUID linkedTaskId,
 		Instant createdAt
-	) {}
+	) {
+		public ChatMessage {
+			contentParts = contentParts == null ? List.of() : List.copyOf(contentParts);
+		}
+
+		public ChatMessage(
+			UUID id,
+			UUID threadId,
+			long seq,
+			ChatSenderKind senderKind,
+			UUID senderUserId,
+			UUID senderAgentId,
+			String senderDisplayName,
+			UUID replyToMessageId,
+			UUID runId,
+			int hopDepth,
+			String bodyText,
+			UUID handoffTargetAgentId,
+			UUID linkedTaskId,
+			Instant createdAt
+		) {
+			this(id, threadId, seq, senderKind, senderUserId, senderAgentId, senderDisplayName,
+				replyToMessageId, 0, runId, hopDepth, bodyText, List.of(), handoffTargetAgentId, linkedTaskId, createdAt);
+		}
+	}
+
+	public record ChatMessageRepliesResponse(
+		ChatMessage parent,
+		List<ChatMessage> replies,
+		int totalReplies,
+		boolean hasMore,
+		Long nextAfterSeq
+	) {
+		public ChatMessageRepliesResponse {
+			replies = replies == null ? List.of() : List.copyOf(replies);
+		}
+	}
 
 	public record ChatTriggeredRun(
 		UUID runId,

@@ -165,6 +165,7 @@ class PostgresRunnerRepository implements RunnerRepository {
 		db.execute("""
 			with failed as (
 			 update shiftwork_work.task_runs set status = ?, failure_kind = ?,
+			                                   workspace_state = case when workspace_state is not null or run_branch is not null then 'FAILED' else null end,
 			                                   finished_at = now(), lease_expires_at = null
 			 where runner_id = ? and status = 'RUNNING' and (not ? or lease_expires_at <= now())
 			 returning id, company_id, agent_id, task_id

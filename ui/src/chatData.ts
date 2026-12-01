@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, chatMessagePageSize, fetchChatMessages, fetchThreadTraces, streamChatThread } from './api'
-import type { AgentTraceSpan, ChatMessage, ChatStreamEvent, ChatTriggeredRun, RunStatus, ToolCallTraceSummary } from './types'
+import type { AgentTraceSpan, ChatContentPart, ChatMessage, ChatStreamEvent, ChatTriggeredRun, RunStatus, ToolCallTraceSummary } from './types'
 
 export type LiveChatRun = {
   runId: string
@@ -9,6 +9,8 @@ export type LiveChatRun = {
   status: RunStatus
   cancelRequested: boolean
   chunks: Record<number, string>
+  parts: Record<string, { order: number; state: 'STREAMING' | 'COMPLETE' | 'FAILED'; part: ChatContentPart }>
+  timeline: ({ type: 'text'; sequences: number[] } | { type: 'part'; partId: string })[]
   tools: ToolCallTraceSummary[]
 }
 
@@ -122,6 +124,9 @@ export function useChatThread(token: string, companyId: string, threadId: string
         case 'chat.heartbeat':
           if (historyDirty) void refreshHistory().catch(reportHistoryError)
           return
+        case 'task.activity':
+        case 'task.clarification':
+          return
         case 'chat.message':
           if (event.message.threadId !== threadId) return
           if (event.id && Number(event.id) === event.message.seq && Number(event.id) > Number(lastEventId ?? 0)) lastEventId = event.id
@@ -145,10 +150,21 @@ export function useChatThread(token: string, companyId: string, threadId: string
         const current = runs.find((run) => run.runId === runId)
         const next: LiveChatRun = {
           runId, agentId, agentName, status: current?.status ?? 'QUEUED', cancelRequested: current?.cancelRequested ?? false,
-          chunks: current?.chunks ?? {}, tools: current?.tools ?? [],
+          chunks: current?.chunks ?? {}, parts: current?.parts ?? {}, timeline: current?.timeline ?? [], tools: current?.tools ?? [],
         }
         if (event.type === 'chat.run.token') {
+          if (!(event.sequence in next.chunks)) {
+            const timeline = [...next.timeline]
+            const previous = timeline.at(-1)
+            if (previous?.type === 'text') timeline[timeline.length - 1] = { type: 'text', sequences: [...previous.sequences, event.sequence] }
+            else timeline.push({ type: 'text', sequences: [event.sequence] })
+            next.timeline = timeline
+          }
           next.chunks = { ...next.chunks, [event.sequence]: event.text }
+          next.status = 'RUNNING'
+        } else if (event.type === 'chat.run.part') {
+          if (!(event.partId in next.parts)) next.timeline = [...next.timeline, { type: 'part', partId: event.partId }]
+          next.parts = { ...next.parts, [event.partId]: { order: event.order, state: event.state, part: event.part } }
           next.status = 'RUNNING'
         } else if (event.type === 'chat.run.tool') {
           const { toolKind, accountLabel, action, allowed, summary } = event
@@ -159,7 +175,7 @@ export function useChatThread(token: string, companyId: string, threadId: string
         }
         return current ? runs.map((run) => run.runId === runId ? next : run) : [...runs, next]
       })
-      if (event.type !== 'chat.run.token') refreshTraces()
+      if (event.type !== 'chat.run.token' && event.type !== 'chat.run.part') refreshTraces()
     }
 
     async function connect() {
@@ -222,7 +238,7 @@ export function useChatThread(token: string, companyId: string, threadId: string
               cancelRequested: existing.cancelRequested || update.cancelRequested,
             })
           } else {
-            byId.set(update.runId, { ...update, chunks: {}, tools: [] })
+            byId.set(update.runId, { ...update, chunks: {}, parts: {}, timeline: [], tools: [] })
           }
         }
         return [...byId.values()]
@@ -234,7 +250,7 @@ export function useChatThread(token: string, companyId: string, threadId: string
       if (triggered.length) setLiveRuns((current) => [
         ...current,
         ...triggered.filter((run) => !completedRuns.current.has(run.runId) && !current.some((existing) => existing.runId === run.runId))
-          .map(({ runId, agentId, agentName, status }) => ({ runId, agentId, agentName, status, cancelRequested: false, chunks: {}, tools: [] })),
+          .map(({ runId, agentId, agentName, status }) => ({ runId, agentId, agentName, status, cancelRequested: false, chunks: {}, parts: {}, timeline: [], tools: [] })),
       ])
     },
     linkTask: (messageId: string, linkedTaskId: string) => setMessages((current) =>

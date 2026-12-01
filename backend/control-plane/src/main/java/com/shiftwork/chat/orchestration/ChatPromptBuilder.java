@@ -9,6 +9,7 @@ import com.shiftwork.domain.RunTrigger;
 import com.shiftwork.domain.ToolCapabilityFlag;
 import com.shiftwork.domain.ToolKind;
 import com.shiftwork.governance.AgentMemoryService;
+import com.shiftwork.task.TaskContextPromptEnricher;
 import com.shiftwork.tool.gmail.GmailToolAdapter;
 import com.shiftwork.tools.GmailReadService;
 import com.shiftwork.tools.ToolGrantService;
@@ -34,18 +35,26 @@ public class ChatPromptBuilder {
 	private final GmailReadService gmail;
 	private final GmailToolAdapter gmailToolAdapter;
 	private final AgentMemoryService agentMemories;
+	private final ObjectProvider<TaskContextPromptEnricher> taskEnricherProvider;
 
 	@Autowired
 	public ChatPromptBuilder(ToolGrantService toolGrants, GmailReadService gmail, GmailToolAdapter gmailToolAdapter,
-		ObjectProvider<AgentMemoryService> agentMemoriesProvider) {
+		ObjectProvider<AgentMemoryService> agentMemoriesProvider,
+		ObjectProvider<TaskContextPromptEnricher> taskEnricherProvider) {
 		this.toolGrants = toolGrants;
 		this.gmail = gmail;
 		this.gmailToolAdapter = gmailToolAdapter;
 		this.agentMemories = agentMemoriesProvider == null ? null : agentMemoriesProvider.getIfAvailable();
+		this.taskEnricherProvider = taskEnricherProvider;
+	}
+
+	public ChatPromptBuilder(ToolGrantService toolGrants, GmailReadService gmail, GmailToolAdapter gmailToolAdapter,
+		ObjectProvider<AgentMemoryService> agentMemoriesProvider) {
+		this(toolGrants, gmail, gmailToolAdapter, agentMemoriesProvider, null);
 	}
 
 	public ChatPromptBuilder(ToolGrantService toolGrants, GmailReadService gmail, GmailToolAdapter gmailToolAdapter) {
-		this(toolGrants, gmail, gmailToolAdapter, null);
+		this(toolGrants, gmail, gmailToolAdapter, null, null);
 	}
 
 	public record BuiltPrompt(
@@ -76,11 +85,22 @@ public class ChatPromptBuilder {
 			}
 		}
 
+		compiled = appendRichPartGuidance(compiled);
+
 		List<ToolCallTraceSummary> toolTrace = new ArrayList<>();
 		List<RunLogEntry> initialLogs = new ArrayList<>();
 		String toolContext = buildAuthorizedToolContext(companyId, agent, focusPrompt, toolTrace, initialLogs);
 
 		StringBuilder prompt = new StringBuilder();
+		if (thread.threadKind() == ChatThreadKind.TASK_THREAD && thread.taskId() != null && taskEnricherProvider != null) {
+			var enricher = taskEnricherProvider.getIfAvailable();
+			if (enricher != null) {
+				String taskHeader = enricher.buildTaskHeaderForThread(companyId, thread.taskId());
+				if (!taskHeader.isBlank()) {
+					prompt.append(taskHeader).append("\n");
+				}
+			}
+		}
 		if (thread.threadKind() != ChatThreadKind.AGENT_DM && thread.participantAgents().size() > 1) {
 			prompt.append("## Multi-Agent Room\nThread: ").append(thread.title())
 				.append("\nYour slug: ").append(TextUtils.slugify(agent.settings().name()))
@@ -145,6 +165,14 @@ public class ChatPromptBuilder {
 			}
 		}
 		return compiled.toString();
+	}
+
+	private static String appendRichPartGuidance(String compiled) {
+		String guidance = """
+			## Rich Output Parts (Optional)
+
+			When returning structured tables, charts, KPI metric cards, or dashboards, you may emit fenced `shiftwork-part` JSON blocks (`version: 1`, allowed types: `table`, `chart`, `metric_cards`, `dashboard`). Never emit HTML or JavaScript. Keep prose outside the block so plain-text fallback stays readable.""";
+		return compiled.isBlank() ? guidance : compiled + "\n\n" + guidance;
 	}
 
 	private String buildAuthorizedToolContext(UUID companyId, AgentProfile agent, String focusPrompt,

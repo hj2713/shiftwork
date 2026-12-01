@@ -57,6 +57,15 @@ class ConnectionController {
 		return connections.capabilities();
 	}
 
+	@GetMapping({"/api/me/connections/engines", "/api/companies/{companyId}/runtime/engines"})
+	List<com.shiftwork.domain.AcpModels.RuntimeEngineDescriptor> runtimeEngines(@AuthenticationPrincipal AuthenticatedUser user,
+		@PathVariable(required = false) UUID companyId) {
+		if (companyId != null) {
+			connections.requireCompanyReadAccess(user, companyId);
+		}
+		return connections.runtimeEngines();
+	}
+
 	@PostMapping("/api/me/connections/local-chatgpt/start")
 	LocalCliSubscriptionService.DeviceAttemptView startLocalChatGpt(@AuthenticationPrincipal AuthenticatedUser user) {
 		return localCliSubscriptions.startCodexAttempt(user);

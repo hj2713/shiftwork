@@ -14,4 +14,4 @@ Status: Decided (Java 21+ / Spring Boot for control plane).
 
 ## Current context
 
-This records the original Java/Go and worktree discussion. The worktree requirement was deferred. The fresh backend proposal is in the [backend guide](../../../backend/README.md#why-one-spring-boot-application).
+This records the original Java/Go and worktree rationale (`D-107`, `D-112`, `D-123`). Per-company managed Git workspaces (`D-130`) and ephemeral per-run `git worktree` isolation (`D-131`) are now scheduled as Phase 1 of the coding harness roadmap in [Choice 007](007-coding-harness-workspaces-and-verification.md). The Spring Boot backend layout lives in the [backend guide](../../../backend/README.md#why-one-spring-boot-application).

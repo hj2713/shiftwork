@@ -34,13 +34,26 @@ class ApprovalController {
 
 	record DecideApprovalRequest(
 		@NotNull ApprovalDecision decision,
-		@Size(max = 500) @Pattern(regexp = "[^\\x00]*") String note) {}
+		@Size(max = 500) @Pattern(regexp = "[^\\x00]*") String note,
+		@Size(max = 120) @Pattern(regexp = "[^\\x00]*") String selectedOptionId) {
+		DecideApprovalRequest(ApprovalDecision decision, String note) {
+			this(decision, note, null);
+		}
+	}
 
 	@GetMapping("/api/companies/{companyId}/approvals")
 	List<ApprovalRequest> list(@AuthenticationPrincipal AuthenticatedUser user,
 		@PathVariable UUID companyId,
-		@RequestParam(required = false) ApprovalStatus status) {
-		return service.list(user, companyId, status);
+		@RequestParam(required = false) ApprovalStatus status,
+		@RequestParam(required = false) UUID agentId) {
+		return service.list(user, companyId, status, agentId);
+	}
+
+	@GetMapping("/api/companies/{companyId}/approvals/{approvalId}")
+	ApprovalRequest get(@AuthenticationPrincipal AuthenticatedUser user,
+		@PathVariable UUID companyId,
+		@PathVariable UUID approvalId) {
+		return service.get(user, companyId, approvalId);
 	}
 
 	@PostMapping("/api/companies/{companyId}/approvals")
@@ -57,6 +70,6 @@ class ApprovalController {
 		@PathVariable(required = false) UUID companyId,
 		@PathVariable UUID approvalId,
 		@Valid @RequestBody DecideApprovalRequest request) {
-		return service.decide(user, companyId, approvalId, request.decision(), request.note());
+		return service.decide(user, companyId, approvalId, request.decision(), request.note(), request.selectedOptionId());
 	}
 }

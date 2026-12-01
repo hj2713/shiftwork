@@ -149,14 +149,16 @@ class PostgresConnectionRepository implements ConnectionRepository {
 	@Override
 	public Optional<OAuthTokenRecord> lockOAuthConnection(UUID connectionId) {
 		return db.fetchOptional("""
-			select id, owner_user_id, company_id, scope, auth_kind, health, encrypted_secret, secret_iv, oauth_access_expires_at
+			select id, owner_user_id, company_id, scope, auth_kind, health, encrypted_secret, secret_iv,
+			       oauth_access_expires_at, oauth_token_generation
 			  from shiftwork_runtime.ai_connections
 			 where id = ?
 			 for update
 			""", connectionId).map(row -> new OAuthTokenRecord(
 			row.get(0, UUID.class), row.get(1, UUID.class), row.get(2, UUID.class),
 			row.get(3, ConnectionScope.class), row.get(4, ConnectionAuthKind.class), row.get(5, ConnectionHealth.class),
-			row.get(6, byte[].class), row.get(7, byte[].class), row.get(8, Instant.class)));
+			row.get(6, byte[].class), row.get(7, byte[].class), row.get(8, Instant.class),
+			row.get(9, long.class)));
 	}
 
 	@Override
@@ -166,10 +168,27 @@ class PostgresConnectionRepository implements ConnectionRepository {
 			   set encrypted_secret = ?, secret_iv = ?, secret_last4 = ?,
 			       oauth_access_expires_at = cast(? as timestamptz),
 			       oauth_refresh_rotated_at = cast(? as timestamptz),
+			       oauth_token_generation = oauth_token_generation + 1,
 			       health = 'HEALTHY', last_error_kind = null, health_message = 'ChatGPT token refreshed',
 			       last_verified_at = clock_timestamp(), updated_at = clock_timestamp()
 			 where id = ?
 			""", key.ciphertext(), key.iv(), key.last4(), accessExpiresAt, refreshRotatedAt, connectionId);
+	}
+
+	@Override
+	public boolean updateOAuthTokensIfGeneration(UUID connectionId, long expectedGeneration, ProtectedKey key,
+		Instant accessExpiresAt, Instant refreshRotatedAt) {
+		return db.execute("""
+			update shiftwork_runtime.ai_connections
+			   set encrypted_secret = ?, secret_iv = ?, secret_last4 = ?,
+			       oauth_access_expires_at = cast(? as timestamptz),
+			       oauth_refresh_rotated_at = cast(? as timestamptz),
+			       oauth_token_generation = oauth_token_generation + 1,
+			       health = 'HEALTHY', last_error_kind = null, health_message = 'ChatGPT token refreshed',
+			       last_verified_at = clock_timestamp(), updated_at = clock_timestamp()
+			 where id = ? and oauth_token_generation = ?
+			""", key.ciphertext(), key.iv(), key.last4(), accessExpiresAt, refreshRotatedAt,
+			connectionId, expectedGeneration) == 1;
 	}
 
 	@Override
@@ -180,6 +199,7 @@ class PostgresConnectionRepository implements ConnectionRepository {
 			   set encrypted_secret = ?, secret_iv = ?, secret_last4 = ?,
 			       oauth_access_expires_at = cast(? as timestamptz),
 			       oauth_refresh_rotated_at = cast(? as timestamptz),
+			       oauth_token_generation = oauth_token_generation + 1,
 			       health = 'HEALTHY', last_error_kind = null, rate_limit_reset_at = null,
 			       health_message = 'ChatGPT subscription reconnected',
 			       last_verified_at = clock_timestamp(), updated_at = clock_timestamp()

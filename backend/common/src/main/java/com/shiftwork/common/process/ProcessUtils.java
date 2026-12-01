@@ -6,9 +6,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -114,6 +116,37 @@ public final class ProcessUtils {
 				PosixFilePermissions.fromString(directory ? "rwx------" : "rw-------"));
 		} catch (UnsupportedOperationException ignored) {
 			// Non-POSIX filesystems (e.g., Windows) fall back to OS defaults.
+		}
+	}
+
+	public static void terminateProcessTree(Process process, Duration grace) {
+		if (process == null) return;
+		var descendants = new ArrayList<ProcessHandle>();
+		try {
+			process.descendants().forEach(descendants::add);
+		} catch (RuntimeException ignored) {}
+		for (int i = descendants.size() - 1; i >= 0; i--) {
+			try {
+				descendants.get(i).destroy();
+			} catch (RuntimeException ignored) {}
+		}
+		process.destroy();
+		long waitMs = grace == null ? 1500L : Math.max(100L, grace.toMillis());
+		boolean exited = false;
+		try {
+			exited = process.waitFor(waitMs, TimeUnit.MILLISECONDS);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+		if (!exited || process.isAlive()) {
+			for (int i = descendants.size() - 1; i >= 0; i--) {
+				try {
+					if (descendants.get(i).isAlive()) {
+						descendants.get(i).destroyForcibly();
+					}
+				} catch (RuntimeException ignored) {}
+			}
+			process.destroyForcibly();
 		}
 	}
 

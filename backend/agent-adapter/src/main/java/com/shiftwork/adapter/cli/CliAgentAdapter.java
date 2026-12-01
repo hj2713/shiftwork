@@ -22,4 +22,9 @@ public interface CliAgentAdapter {
 
 	CliExecOutcome execute(Path homeDir, RunnerProtocol.RunPayload payload,
 		BooleanSupplier cancelRequested, Consumer<String> lineSink);
+
+	default CliExecOutcome execute(Path homeDir, Path workingDirectory, RunnerProtocol.RunPayload payload,
+		BooleanSupplier cancelRequested, Consumer<String> lineSink) {
+		return execute(homeDir, payload, cancelRequested, lineSink);
+	}
 }

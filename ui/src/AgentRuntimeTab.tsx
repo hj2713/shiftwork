@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  fetchCompanyConnections, fetchMyConnections, fetchRun, resolveAgentConnection, runAgentTest,
+  fetchCompanyConnections, fetchMyConnections, fetchRun, fetchRuntimeEngines, resolveAgentConnection, runAgentTest,
   updateAgent, verifyConnection, type AgentChanges,
 } from './api'
-import { authLabels, providerLabels } from './ConnectionSettings'
+import { providerLabels } from './ConnectionSettings'
+import { connectionModeLabel, connectionVerificationFeedback, isPairedSubscription, runAuthModeLabel } from './connectionPresentation'
+import { RunLiveActivity } from './RunLiveActivity'
+import { RunWorkspaceStatus } from './RunWorkspaceStatus'
 import { settingsPath } from './router'
-import { isTerminal, RunRemediation } from './TaskWorkspace'
-import type { Agent, BillingModel, ConnectionResolutionStep, EffectiveConnectionResolution, ProviderKind, TaskRun, ThinkingEffort } from './types'
+import { isTerminal, RunFailure, RunRemediation } from './TaskWorkspace'
+import type { Agent, BillingModel, ConnectionAuthKind, ConnectionResolutionStep, EffectiveConnectionResolution, ProviderKind, TaskRun, ThinkingEffort } from './types'
 import { ActionError, Badge, labelFor, LoadError, useAction, WorkspaceLink } from './WorkspaceControls'
 import { errorMessage, useResource } from './workspaceData'
 
@@ -20,7 +23,12 @@ export const billingLabels: Record<BillingModel, string> = {
   LOCAL_BYO: 'Local BYO', MANUAL_UNKNOWN: 'Manual · unknown cost',
 }
 const efforts: ThinkingEffort[] = ['AUTO', 'LOW', 'MEDIUM', 'HIGH']
-const providers: ProviderKind[] = ['OPENAI', 'ANTHROPIC', 'GEMINI', 'MANUAL']
+const providers: ProviderKind[] = ['OPENAI', 'ANTHROPIC', 'GEMINI']
+const connectionGroups: { label: string; kinds: ConnectionAuthKind[] }[] = [
+  { label: 'API keys', kinds: ['LOCAL_API_KEY', 'SERVER_API_KEY'] },
+  { label: 'Paired local subscriptions', kinds: ['LOCAL_CHATGPT_SUBSCRIPTION', 'LOCAL_CLAUDE_SUBSCRIPTION', 'LOCAL_ANTIGRAVITY_SUBSCRIPTION'] },
+  { label: 'Cloud subscriptions', kinds: ['CLOUD_SIWC_OAUTH'] },
+]
 
 export function AgentRuntimeTab({ token, companyId, agent, onSaved }: {
   token: string; companyId: string; agent: Agent; onSaved: (agent: Agent) => void
@@ -48,11 +56,12 @@ function ConnectionInspector({ resolution, companyId }: { resolution: EffectiveC
     <dl className="work-definition">
       <div><dt>Winning tier</dt><dd>{tiers[resolution.winningTier]}</dd></div>
       <div><dt>Connection</dt><dd>{connection ? [connection.label, connection.runnerName].filter(Boolean).join(' · ') : 'No active connection'}</dd></div>
+      {connection && <div><dt>Auth mode</dt><dd>{connectionModeLabel(connection.authKind, Boolean(connection.runnerId))}</dd></div>}
       <div><dt>Credential owner</dt><dd>{resolution.credentialOwnerLabel || 'None'}</dd></div>
       <div><dt>Billing model</dt><dd><Badge value={billingLabels[resolution.billingModel]} /></dd></div>
     </dl>
     {!connection && <p className="work-warning">No active connection. Tasks will queue or offer Manual Handoff. <WorkspaceLink href={settingsPath(companyId, 'connections')}>Open connections</WorkspaceLink>.</p>}
-    {connection?.health === 'OFFLINE' && <p className="work-warning">The local runner is offline. <WorkspaceLink href={settingsPath(companyId, 'runners')}>Open local runners</WorkspaceLink>.</p>}
+    {connection?.health === 'OFFLINE' && <OfflineRunner companyId={companyId} connection={connection} />}
     {connection?.health === 'NEEDS_REAUTH' && <p className="work-warning">This connection needs reauthorization. <WorkspaceLink href={settingsPath(companyId, 'connections')}>Open connections</WorkspaceLink>.</p>}
     {resolution.blockedReason && <p>{resolution.blockedReason}</p>}
     <details className="work-details"><summary>Resolution trace</summary>
@@ -64,6 +73,18 @@ function ConnectionInspector({ resolution, companyId }: { resolution: EffectiveC
   </>
 }
 
+function OfflineRunner({ companyId, connection }: {
+  companyId: string; connection: NonNullable<EffectiveConnectionResolution['resolvedConnection']>
+}) {
+  return <aside className="work-warning work-stack">
+    <strong>{connection.runnerName ? `${connection.runnerName} is offline` : 'The local runner is offline'}</strong>
+    <p>{isPairedSubscription(connection.authKind)
+      ? 'Start the Shiftwork runner on the paired device to use this subscription.'
+      : 'Start the Shiftwork runner on the paired device to use this connection.'}</p>
+    <div><WorkspaceLink href={settingsPath(companyId, 'runners')}>Manage local runners</WorkspaceLink></div>
+  </aside>
+}
+
 function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
   token: string; companyId: string; agent: Agent; onSaved: (agent: Agent) => void; resolution?: EffectiveConnectionResolution
 }) {
@@ -71,6 +92,7 @@ function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
   const [mode, setMode] = useState(agent.provider === 'MANUAL' || agent.preferredAuthKind === 'MANUAL_HANDOFF' ? 'manual'
     : agent.connectionOverrideId ? 'pinned' : 'default')
   const [pinned, setPinned] = useState(agent.connectionOverrideId ?? '')
+  const [engineId, setEngineId] = useState(agent.engineId ?? '')
   const [model, setModel] = useState(agent.modelId ?? '')
   const [models, setModels] = useState<{ connectionId: string; values: string[] }>()
   const action = useAction()
@@ -85,6 +107,11 @@ function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
   const resolved = resolution?.resolvedConnection
   const effective = mode === 'pinned' ? selected
     : mode === 'default' && provider === resolved?.provider && !agent.connectionOverrideId ? resolved : undefined
+  const catalog = useResource(useCallback((signal) => fetchRuntimeEngines(token, companyId, signal), [token, companyId]))
+  const engines = catalog.state.status === 'ready' ? catalog.state.data.filter((engine) => engine.provider === provider) : []
+  const engine = engineId ? engines.find((candidate) => candidate.engineId === engineId) : engines.find((candidate) => !candidate.experimental)
+  const authMismatch = Boolean(effective && engine && !engine.supportedAuthKinds.includes(effective.authKind))
+  const providerMismatch = mode === 'default' && resolved && resolved.provider !== provider
   const supportsWeb = effective?.capabilities.supportsWebSearch === true
   const modelsForConnection = models && models.connectionId === effective?.id ? models.values : []
 
@@ -102,30 +129,58 @@ function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
         timeoutSec: Number(data.get('timeoutSec')),
         graceSec: Number(data.get('graceSec')),
       }
+      if (catalog.state.status === 'ready' || mode === 'manual' || provider !== agent.provider) input.engineId = mode === 'manual' ? null : engineId || null
       if (data.has('thinkingEffort')) input.thinkingEffort = String(data.get('thinkingEffort')) as ThinkingEffort
       if (supportsWeb) input.permissions = { ...agent.permissions, canWebSearch: data.has('webSearch') }
       void action.run(() => updateAgent(token, companyId, agent.id, input), onSaved)
     }}>
       <div className="work-fields">
-        <label>Connection mode<select value={mode} onChange={(event) => { setMode(event.target.value); setModel('') }}>
-          <option value="default">Responsible user's default</option><option value="pinned">Pin specific connection</option><option value="manual">Manual handoff</option>
-        </select></label>
-        {mode !== 'manual' && <label>Provider<select value={provider} onChange={(event) => {
-          setProvider(event.target.value as ProviderKind); setPinned(''); setModel('')
+        {mode !== 'manual' && <label>Runtime<select value={provider} onChange={(event) => {
+          setProvider(event.target.value as ProviderKind); setEngineId(''); setPinned(''); setModel('')
         }}>
-          {providers.filter((value) => value !== 'MANUAL' || provider === 'MANUAL').map((value) => <option key={value} value={value}>{providerLabels[value]}</option>)}
+          {providers.map((value) => <option key={value} value={value}>{providerLabels[value]}</option>)}
           {provider === 'CUSTOM_OPENAI_COMPATIBLE' && <option value={provider}>{providerLabels[provider]}</option>}
         </select></label>}
+        <label>Authentication<select value={mode} onChange={(event) => { setMode(event.target.value); setModel('') }}>
+          <option value="default">Responsible user's default</option><option value="pinned">Choose a connection</option><option value="manual">Manual handoff</option>
+        </select></label>
       </div>
       {needsConnections && <>
         {connections.state.status === 'loading' && <p role="status">Loading connections…</p>}
         {connections.state.status === 'error' && <LoadError error={connections.state.error} onRetry={connections.reload} />}
         {connections.state.status === 'ready' && <label>Connection<select required value={pinned} onChange={(event) => { setPinned(event.target.value); setModel('') }}>
           <option value="">Choose a connection</option>
-          {choices.map((item) => <option key={item.id} value={item.id}>{item.label} · {authLabels[item.authKind]}</option>)}
+          {connectionGroups.map(({ label, kinds }) => {
+            const group = choices.filter((item) => kinds.includes(item.authKind))
+            return group.length > 0 && <optgroup key={label} label={label}>
+              {group.map((item) => <option key={item.id} value={item.id}>
+                {item.label} · {connectionModeLabel(item.authKind, Boolean(item.runnerId))}
+              </option>)}
+            </optgroup>
+          })}
         </select></label>}
+        {selected?.health === 'OFFLINE' && selected.id !== resolved?.id && <OfflineRunner companyId={companyId} connection={selected} />}
       </>}
       {mode !== 'manual' && <>
+        {providerMismatch && <p className="work-warning">The current connection uses {providerLabels[resolved.provider]}. Runs may wait until a {providerLabels[provider]} connection is set as the default or selected here.</p>}
+        {catalog.state.status === 'loading' && <p className="work-meta">Loading runtime engines…</p>}
+        {catalog.state.status === 'error' && <div className="work-actions">
+          <p className="work-meta">Runtime engine choices are unavailable.</p>
+          <button type="button" className="action-button" onClick={catalog.reload}>Retry engines</button>
+        </div>}
+        {(engines.length > 0 || (catalog.state.status === 'ready' && engineId)) && <label>Runtime engine<select value={engineId} onChange={(event) => setEngineId(event.target.value)}>
+          <option value="">Automatic</option>
+          {engineId && !engine && <option value={engineId}>Configured engine unavailable</option>}
+          {engines.map((item) => <option key={item.engineId} value={item.engineId} disabled={Boolean(effective && !item.supportedAuthKinds.includes(effective.authKind) && item.engineId !== engineId)}>
+            {item.displayName}{item.experimental ? ' (experimental)' : ''}
+          </option>)}
+        </select></label>}
+        {engine && <div className="work-actions">
+          <Badge value={effective?.runnerId ? 'Paired local runner'
+            : engine.requiresLocalRunner ? 'Requires local runner'
+              : engine.availableOnServer ? 'Available on server' : 'Unavailable on server'} />
+        </div>}
+        {authMismatch && <p className="work-warning">This engine does not support the selected connection’s authentication. Choose another engine or connection.</p>}
         <div className="work-fields">
           <label>Model{modelsForConnection.length ? <select value={model} onChange={(event) => setModel(event.target.value)}>
             <option value="">Connection default</option>
@@ -140,8 +195,9 @@ function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
         {effective && <div className="work-actions"><button type="button" className="action-button" disabled={probe.busy}
           onClick={() => void probe.run(() => verifyConnection(token, effective.id), (result) => {
             setModels({ connectionId: effective.id, values: result.availableModels })
-            if (!result.availableModels.length) probe.setMessage(result.message || 'No models were returned by this connection.')
-          })}>Load available models</button></div>}
+            if (!result.availableModels.length) probe.setMessage(result.health === 'HEALTHY'
+              ? 'No models were returned by this connection.' : connectionVerificationFeedback[result.health])
+          }, 'Could not load models for this connection. Try again.')}>Load available models</button></div>}
         <ActionError message={probe.message} />
         <label className="work-check"><input name="webSearch" type="checkbox" disabled={!supportsWeb}
           defaultChecked={agent.permissions.canWebSearch} />Enable web search</label>
@@ -152,7 +208,7 @@ function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
         <label>Grace period (sec)<input required type="number" name="graceSec" min="0" max="120" defaultValue={agent.graceSec} /></label>
       </div>
       <ActionError message={action.message} />
-      <div><button className="primary-button" disabled={action.busy || (needsConnections && !selected)}>Save execution settings</button></div>
+      <div><button className="primary-button" disabled={action.busy || authMismatch || (needsConnections && !selected)}>Save execution settings</button></div>
     </form>
   </section>
 }
@@ -211,7 +267,8 @@ function AgentTest({ token, companyId, agent }: { token: string; companyId: stri
   const [pollError, setPollError] = useState('')
   const [retry, setRetry] = useState(0)
   const status = result?.status
-  const polling = status === 'RUNNING' || status === 'QUEUED' || status === 'AWAITING_LOCAL_RUNNER'
+  const authMode = result && runAuthModeLabel(result)
+  const polling = status !== undefined && !isTerminal(status) && status !== 'AWAITING_MANUAL'
   useEffect(() => {
     if (!result || !polling) return
     const controller = new AbortController()
@@ -231,11 +288,14 @@ function AgentTest({ token, companyId, agent }: { token: string; companyId: stri
       <button className="action-button" type="button" disabled={action.busy || polling || agent.status === 'PAUSED' || agent.status === 'ARCHIVED'}
         onClick={() => void action.run(() => runAgentTest(token, companyId, agent.id), (run) => { setPollError(''); setResult(run) })}>Run test</button></div>
     {(agent.status === 'PAUSED' || agent.status === 'ARCHIVED') && <p className="work-meta">This agent cannot start a test while {labelFor(agent.status).toLowerCase()}.</p>}
-    {result && <div className="work-stack" role="status">
-      <p>{status === 'SUCCEEDED' ? 'Test passed' : isTerminal(result.status) ? `Test ${labelFor(result.status).toLowerCase()}` : labelFor(result.status)}
+    {result && <div className="work-stack">
+      <p role="status">{status === 'SUCCEEDED' ? 'Test passed' : isTerminal(result.status) ? `Test ${labelFor(result.status).toLowerCase()}` : labelFor(result.status)}
         {result.durationMs !== null ? ` · ${result.durationMs} ms` : ''}</p>
-      {result.failureKind && <p>{labelFor(result.failureKind)}{result.failureMessage && ` · ${result.failureMessage}`}</p>}
+      {authMode && <div><Badge value={authMode} /></div>}
+      <RunWorkspaceStatus run={result} compact />
+      <RunFailure run={result} />
       <RunRemediation run={result} companyId={companyId} />
+      {result.id && <RunLiveActivity token={token} companyId={companyId} run={result} />}
     </div>}
     {pollError && <div className="work-stack"><ActionError message={pollError} /><div><button type="button" className="action-button"
       onClick={() => { setPollError(''); setRetry((value) => value + 1) }}>Refresh test result</button></div></div>}

@@ -51,6 +51,12 @@ class CompanyController {
 		return ResponseEntity.of(companies.update(user, companyId, request.name(), request.goal()));
 	}
 
+	@GetMapping("/{companyId}/members")
+	List<com.shiftwork.database.repository.CompanyRepository.CompanyMember> members(
+		@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID companyId) {
+		return companies.listMembers(user, companyId);
+	}
+
 	record CompanyRequest(
 		@NotBlank @Size(max = 120) @Pattern(regexp = "[^\\x00]*") String name,
 		@Size(max = 4000) @Pattern(regexp = "[^\\x00]*") String goal) {

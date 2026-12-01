@@ -54,12 +54,21 @@ public class ConnectionService {
 		boolean localClaudeLoginAvailable,
 		boolean localClaudeCliAvailable,
 		boolean localAntigravityLoginAvailable,
-		boolean localAntigravityCliAvailable
+		boolean localAntigravityCliAvailable,
+		List<com.shiftwork.domain.AcpModels.RuntimeEngineDescriptor> engines
 	) {
 		public Capabilities(boolean localChatGptLoginAvailable, boolean localCodexCliAvailable,
 			boolean cloudChatGptOAuthAvailable) {
 			this(localChatGptLoginAvailable, localCodexCliAvailable, cloudChatGptOAuthAvailable,
-				false, false, false, false);
+				false, false, false, false, List.of());
+		}
+
+		public Capabilities(boolean localChatGptLoginAvailable, boolean localCodexCliAvailable,
+			boolean cloudChatGptOAuthAvailable, boolean localClaudeLoginAvailable, boolean localClaudeCliAvailable,
+			boolean localAntigravityLoginAvailable, boolean localAntigravityCliAvailable) {
+			this(localChatGptLoginAvailable, localCodexCliAvailable, cloudChatGptOAuthAvailable,
+				localClaudeLoginAvailable, localClaudeCliAvailable, localAntigravityLoginAvailable,
+				localAntigravityCliAvailable, List.of());
 		}
 	}
 
@@ -72,7 +81,12 @@ public class ConnectionService {
 			localCliAvailable,
 			localCli.isCliInstalled(CliKind.CLAUDE),
 			localCliAvailable,
-			localCli.isCliInstalled(CliKind.ANTIGRAVITY));
+			localCli.isCliInstalled(CliKind.ANTIGRAVITY),
+			runtimeEngines());
+	}
+
+	public List<com.shiftwork.domain.AcpModels.RuntimeEngineDescriptor> runtimeEngines() {
+		return com.shiftwork.adapter.acp.AcpEngineRegistry.catalog();
 	}
 
 	public boolean isCloudSiwcAvailable() {
@@ -101,6 +115,10 @@ public class ConnectionService {
 
 	UUID resolveUserId(AuthenticatedUser user) {
 		return users.resolveOrCreateUserId(user);
+	}
+
+	void requireCompanyReadAccess(AuthenticatedUser user, UUID companyId) {
+		companies.requireOwner(user, companyId);
 	}
 
 	Optional<UUID> findUserId(AuthenticatedUser user) {
@@ -134,9 +152,10 @@ public class ConnectionService {
 			throw new ApiException(HttpStatus.FORBIDDEN, "LOCAL_CREDENTIAL_MODE_DISABLED",
 				"Plaintext local-host Codex mode is disabled outside local development.");
 		}
-		if (input.authKind() == ConnectionAuthKind.LOCAL_CLAUDE_SUBSCRIPTION
-			|| input.authKind() == ConnectionAuthKind.LOCAL_ANTIGRAVITY_SUBSCRIPTION) {
-			throw ApiException.invalid("UNSUPPORTED_CONNECTION_MODE", "Sign in directly to connect this subscription");
+		if ((input.authKind() == ConnectionAuthKind.LOCAL_CLAUDE_SUBSCRIPTION
+			|| input.authKind() == ConnectionAuthKind.LOCAL_ANTIGRAVITY_SUBSCRIPTION)
+			&& input.runnerId() == null) {
+			throw ApiException.invalid("UNSUPPORTED_CONNECTION_MODE", "Sign in directly or pair a local runner to connect this subscription");
 		}
 		if (input.runnerId() != null && (!local || !connections.ownsRunner(input.runnerId(), owner, companyId))) {
 			throw ApiException.invalid("INVALID_RUNNER_BINDING", "Runner unavailable for this connection");
@@ -187,6 +206,11 @@ public class ConnectionService {
 	void updateOAuthTokens(UUID connectionId, ConnectionRepository.ProtectedKey key, Instant accessExpiresAt,
 		Instant refreshRotatedAt) {
 		connections.updateOAuthTokens(connectionId, key, accessExpiresAt, refreshRotatedAt);
+	}
+
+	boolean updateOAuthTokensIfGeneration(UUID connectionId, long expectedGeneration,
+		ConnectionRepository.ProtectedKey key, Instant accessExpiresAt, Instant refreshRotatedAt) {
+		return connections.updateOAuthTokensIfGeneration(connectionId, expectedGeneration, key, accessExpiresAt, refreshRotatedAt);
 	}
 
 	public void markOAuthFailure(UUID connectionId, ConnectionHealth health, RunFailureKind failureKind, String message) {
@@ -252,7 +276,7 @@ public class ConnectionService {
 		} else if (health == ConnectionHealth.RATE_LIMITED
 			&& (c.rateLimitResetAt() == null || c.rateLimitResetAt().isAfter(Instant.now()))) {
 			return new Verification(health, "Connection is cooling down", List.of(), null, c.lastVerifiedAt());
-		} else if (health == ConnectionHealth.NEEDS_REAUTH) {
+		} else if (health == ConnectionHealth.NEEDS_REAUTH && !c.capabilities().requiresLocalRunner()) {
 			return new Verification(health, "Reconnect to verify this connection", List.of(), null, c.lastVerifiedAt());
 		} else if (c.authKind() == ConnectionAuthKind.MANUAL_HANDOFF) {
 			health = ConnectionHealth.HEALTHY;

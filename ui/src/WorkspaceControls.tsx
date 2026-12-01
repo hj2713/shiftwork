@@ -72,7 +72,7 @@ export function useAction() {
     return () => { alive.current = false }
   }, [])
 
-  async function run<T>(action: () => Promise<T>, onSuccess?: (result: T) => void) {
+  async function run<T>(action: () => Promise<T>, onSuccess?: (result: T) => void, failureMessage?: string) {
     if (lock.current) return
     lock.current = true
     setBusy(true)
@@ -81,7 +81,7 @@ export function useAction() {
       const result = await action()
       if (alive.current) onSuccess?.(result)
     } catch (error) {
-      if (alive.current) setMessage(errorMessage(error))
+      if (alive.current) setMessage(failureMessage ?? errorMessage(error))
     } finally {
       lock.current = false
       if (alive.current) setBusy(false)

@@ -1,5 +1,6 @@
 package com.shiftwork.adapter.cli;
 
+import com.shiftwork.common.process.CredentialSandbox;
 import com.shiftwork.common.process.ProcessUtils;
 import com.shiftwork.common.util.TextUtils;
 import com.shiftwork.common.util.TimeUtils;
@@ -35,7 +36,16 @@ public abstract class AbstractCliAgentAdapter implements CliAgentAdapter {
 		return ProcessUtils.resolveBinary("python3") != null;
 	}
 
-	protected abstract void applyEnvironment(Map<String, String> env, Path homeDir);
+	protected abstract Map<String, String> providerEnvironmentOverrides(Path homeDir);
+
+	protected void applyLoginEnvironment(Map<String, String> env, Path homeDir) {
+		CredentialSandbox.applyDirectoryEnvironment(env, homeDir, providerEnvironmentOverrides(homeDir));
+	}
+
+	protected Map<String, String> stageExecutionSandbox(CredentialSandbox sandbox, Path connectionHomeDir) throws IOException {
+		CredentialSandbox.copyAuthorizedState(connectionHomeDir, sandbox.homeDir());
+		return providerEnvironmentOverrides(sandbox.homeDir());
+	}
 
 	protected abstract List<String> buildLoginCommand(String pythonBinary, String cliBinary);
 
@@ -93,7 +103,7 @@ public abstract class AbstractCliAgentAdapter implements CliAgentAdapter {
 		}
 		ProcessBuilder pb = new ProcessBuilder(buildLoginCommand(python, binary));
 		pb.redirectErrorStream(true);
-		applyEnvironment(pb.environment(), homeDir);
+		applyLoginEnvironment(pb.environment(), homeDir);
 		try {
 			Process process = pb.start();
 			var stdinWriter = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
@@ -159,6 +169,12 @@ public abstract class AbstractCliAgentAdapter implements CliAgentAdapter {
 	@Override
 	public CliExecOutcome execute(Path homeDir, RunnerProtocol.RunPayload payload,
 		BooleanSupplier cancelRequested, Consumer<String> lineSink) {
+		return execute(homeDir, null, payload, cancelRequested, lineSink);
+	}
+
+	@Override
+	public CliExecOutcome execute(Path homeDir, Path workingDirectory, RunnerProtocol.RunPayload payload,
+		BooleanSupplier cancelRequested, Consumer<String> lineSink) {
 		String binary = ProcessUtils.resolveBinary(cliKind().binaryName());
 		if (binary == null) {
 			return CliExecOutcome.failed(RunFailureKind.CAPABILITY_UNSUPPORTED,
@@ -173,14 +189,14 @@ public abstract class AbstractCliAgentAdapter implements CliAgentAdapter {
 
 		List<String> cmd = buildExecuteCommand(binary, payload, timeoutSec);
 		String stdinPrompt = buildStdinPrompt(payload);
-		Path tempDir = null;
 		Process process = null;
-		try {
-			tempDir = Files.createTempDirectory("shiftwork-" + cliKind().pathKey() + "-run-");
+		try (CredentialSandbox sandbox = CredentialSandbox.create("shiftwork-" + cliKind().pathKey() + "-run-")) {
+			Map<String, String> providerOverrides = stageExecutionSandbox(sandbox, homeDir);
+			Path workDir = workingDirectory != null ? workingDirectory : sandbox.workDir();
 			ProcessBuilder pb = new ProcessBuilder(cmd);
-			pb.directory(tempDir.toFile());
+			pb.directory(workDir.toFile());
 			pb.redirectErrorStream(false);
-			applyEnvironment(pb.environment(), homeDir);
+			CredentialSandbox.applyIsolatedEnvironment(pb.environment(), sandbox.layout(), providerOverrides);
 			process = pb.start();
 			if (stdinPrompt != null) {
 				try (var writer = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8)) {
@@ -247,8 +263,6 @@ public abstract class AbstractCliAgentAdapter implements CliAgentAdapter {
 			}
 			return CliExecOutcome.failed(RunFailureKind.UNKNOWN,
 				"Could not start the local " + cliKind().displayName() + " CLI.");
-		} finally {
-			ProcessUtils.deleteRecursively(tempDir);
 		}
 	}
 

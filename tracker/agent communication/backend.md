@@ -117,10 +117,11 @@ All company endpoints check company ownership / membership via `CompanyService.r
 | `POST /api/companies/{companyId}/chat/threads` | `{ threadKind, title?, primaryAgentId?, participantAgentIds?, taskId?, reuseExisting?: boolean }` | `201 ChatThreadDetail` (if `reuseExisting` is true for `AGENT_DM` and an active thread exists for `(companyId, ownerUserId, primaryAgentId)`, returns existing thread as `200`/`201`) |
 | `GET /api/companies/{companyId}/chat/threads/{threadId}` | — | `200 ChatThreadDetail` (`participants[]`) |
 | `PATCH /api/companies/{companyId}/chat/threads/{threadId}` | `{ title?, participantAgentIds? }` | `200 ChatThreadDetail` (validates all `participantAgentIds` belong to `companyId`) |
-| `GET /api/companies/{companyId}/chat/threads/{threadId}/messages` | Query: `afterSeq?`, `limit?` (default 100, max 200) | `200 ChatMessage[]` ordered by `seq ASC` |
+| `GET /api/companies/{companyId}/chat/threads/{threadId}/messages` | Query: `afterSeq?`, `beforeSeq?`, `aroundMessageId?`, `limit?` (default 100, max 200; cursor params mutually exclusive) | `200 ChatMessage[]` ordered by `seq ASC` |
+| `GET /api/companies/{companyId}/chat/threads/{threadId}/messages/{messageId}/replies` | Query: `afterSeq?`, `limit?` (default 100, max 200) | `200 ChatMessageRepliesResponse`: `{ parent, replies, totalReplies, hasMore, nextAfterSeq }` |
 | `POST /api/companies/{companyId}/chat/threads/{threadId}/messages` | `{ body, targetAgentIds?: UUID[], replyToMessageId?: UUID }` | `201 PostChatMessageResponse`: `{ userMessage: ChatMessage, triggeredRuns: ChatTriggeredRun[] }` |
 | `POST /api/companies/{companyId}/chat/threads/{threadId}/cancel` | `{ runIds?: UUID[], cancelQueued?: boolean }` (default `cancelQueued: true`) | `200 CancelChatRunsResponse`: `{ threadId, cancelQueued, stoppingRuns, cancelledRuns, remainingQueuedRuns, systemMessage }` |
-| `GET /api/companies/{companyId}/chat/threads/{threadId}/stream` | `Accept: text/event-stream`, optional `Last-Event-ID` / `?afterSeq=` | SSE events: `chat.message`, `chat.run.started`, `chat.run.status`, `chat.run.token`, `chat.run.tool`, `chat.run.completed`, `chat.heartbeat` (replays missed messages + active/queued runs on connect) |
+| `GET /api/companies/{companyId}/chat/threads/{threadId}/stream` | `Accept: text/event-stream`, optional `Last-Event-ID` / `?afterSeq=` | SSE events: `chat.message`, `chat.run.started`, `chat.run.status`, `chat.run.token`, `chat.run.part`, `chat.run.tool`, `chat.run.completed`, `chat.heartbeat` (replays missed messages + active/queued runs + buffered run parts on connect) |
 | `POST /api/companies/{companyId}/chat/messages/{messageId}/turn-into-task` | `{ title?, assignedAgentId?: UUID, priority? }` | `201 TaskSummary` (creates task from message body, updates `chat_messages.linked_task_id`, returns created task; `409` if already linked) |
 | `GET /api/companies/{companyId}/chat/threads/{threadId}/traces` | — | `200 AgentTraceSpan[]` |
 | `GET /api/companies/{companyId}/runs/{runId}/log` | — | `200 { runId, storageAvailable: boolean, entries: RunLogEntry[] }` |
@@ -151,9 +152,11 @@ All company endpoints check company ownership / membership via `CompanyService.r
   "senderAgentId": "uuid | null",
   "senderDisplayName": "string",
   "replyToMessageId": "uuid | null",
+  "replyCount": 0,
   "runId": "uuid | null",
   "hopDepth": 0,
   "bodyText": "string",
+  "contentParts": [],
   "handoffTargetAgentId": "uuid | null",
   "linkedTaskId": "uuid | null",
   "createdAt": "iso-8601"
