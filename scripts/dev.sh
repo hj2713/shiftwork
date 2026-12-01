@@ -25,9 +25,28 @@ stop_service() {
   fi
 }
 
+stop_port() {
+  local port="$1"
+  local pids
+  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$pids" ]]; then
+    kill $pids 2>/dev/null || true
+    for _ in {1..15}; do
+      pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+      [[ -z "$pids" ]] && break
+      sleep 1
+    done
+    if [[ -n "$pids" ]]; then
+      kill -KILL $pids 2>/dev/null || true
+    fi
+  fi
+}
+
 stop_services() {
   stop_service ui
   stop_service backend
+  stop_port 5173
+  stop_port 8080
 }
 
 start_services() {
@@ -71,6 +90,12 @@ case "${1:-restart}" in
   start)
     start_services
     ;;
+  run)
+    stop_services
+    start_services
+    trap 'stop_services' INT TERM
+    wait "$(cat "$RUN_DIR/backend.pid")" "$(cat "$RUN_DIR/ui.pid")"
+    ;;
   stop)
     stop_services
     printf 'Stopped Shiftwork UI and backend.\n'
@@ -80,7 +105,7 @@ case "${1:-restart}" in
     start_services
     ;;
   *)
-    printf 'Usage: %s [start|stop|restart]\n' "$(basename "$0")" >&2
+    printf 'Usage: %s [start|run|stop|restart]\n' "$(basename "$0")" >&2
     exit 2
     ;;
 esac

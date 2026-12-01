@@ -59,9 +59,12 @@
   <main class="wrap">
     <section class="status" id="panel-overview" aria-labelledby="status-heading">
       <h2 id="status-heading">Where we are</h2>
+      <p>Backend Priority 1 reliability guards (split-token live stream redaction, server-run lease recovery, local-dev Codex boundary, in-place SIWC reconnect) and Phase 2 governance/cost/approval/revision APIs (`V12`–`V13`) are implemented and verified across all 66 unit/ArchUnit tests (`./gradlew test`) and all 27 Docker-backed PostgreSQL integration tests (`./gradlew integrationTest`).</p>
       <p><strong>Stage 1 is underway.</strong> The backend checks Supabase sessions and lets signed-in owners create, list, open, and update private companies with workspace overview counts.</p>
       <p>All 21 backend tests passed from the shared test suite, including four company controller tests and seven integration tests with Docker-backed PostgreSQL. Chrome verified the sign-in screen and profile handoff to Spring Boot with a local test issuer. Live Google sign-in through hosted Supabase still needs a browser check.</p>
-      <p><a href="planning/STATUS.md">Full status and next steps</a> · <a href="doubts/choices/004-agent-communication-and-context.md">Research on agent handoffs and context</a></p>
+      <p>Backend work now includes agent settings, instruction files, runner pairing, company documents, and task tracking with document links. Manual handoff and atomic task starts are implemented in the backend. Runner claims, event ingestion, completion, and agent smoke runs are implemented. Scheduling, queued-run recovery, streaming, and lease expiry have PostgreSQL integration coverage. The source runner passed the browser workflow with a test provider. The backend tracker records Phase 1 and Phase 2 acceptance evidence case by case.</p>
+      <p>The frontend has agent DMs, company channels, live trace views, on-demand execution logs, and read-only Gmail grants per agent. Tasks created from chat link back to the source message after reload. Desktop and mobile checks passed with fixtures. The backend now supports durable chat run cancellation (thread and per-run), queued-work disposition, `replyToMessageId` prompt context, and active-run SSE replay (47 unit tests and 25 PostgreSQL integration tests passed). Chat cancellation and its queued-work controls passed desktop and mobile fixture checks. Signed-in chat streaming, cancellation against Spring Boot, and official Gmail OAuth still need browser verification. <a href="planning/STATUS.md#company-chat-and-personal-tools">Chat and Gmail status</a></p>
+      <p><a href="../tracker/agents/backend.md#implementation-handoff--november-28-2026">Backend handoff</a> · <a href="planning/STATUS.md">Full status and next steps</a> · <a href="doubts/choices/004-agent-communication-and-context.md">Research on agent handoffs and context</a></p>
     </section>
 
     <section aria-labelledby="prd-heading">
@@ -177,7 +180,7 @@
       "group": "Later",
       "title": "Keep conversations with agents and turn a conversation into a task.",
       "acceptance": "The new task links to its conversation. The conversation is still available after a reload.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "ORG-08",
@@ -539,6 +542,10 @@
         "title": "Start with whichever service officially supports the hosted workflow. Verify which plans work, what the connection can do, and who pays before offering it."
       },
       {
+        "id": "D-125",
+        "title": "Ship an opt-in local runner maintained in the Shiftwork repository. Store encrypted server keys in Phase 1 and enable cloud execution in Phase 2."
+      },
+      {
         "id": "D-118",
         "title": "If a subscription connection is unavailable, ship task tracking and a manual handoff. The user takes the task to their own AI app and saves the result in Shiftwork."
       },
@@ -557,6 +564,38 @@
       {
         "id": "D-122",
         "title": "Use Google as the only sign-in method in the first hosted release. Supabase Auth handles the Google sign-in."
+      },
+      {
+        "id": "D-126",
+        "title": "Build Shiftwork 1:1 agent chat and multi-agent channels first (using @assistant-ui/react and Postgres ordered threads); integrate Slack and Teams later as channel adapters."
+      },
+      {
+        "id": "D-127",
+        "title": "Support human @mentions and capped (max 3 hops) agent-to-agent handoffs in chat with a live parent/child execution trace panel."
+      },
+      {
+        "id": "D-128",
+        "title": "Keep chat threads and trace metadata in PostgreSQL; offload heavy run execution logs to NDJSON blobs via StorageService."
+      },
+      {
+        "id": "D-129",
+        "title": "Isolate personal OAuth tools (starting with read-only Gmail) per owner and agent grant, verified in memory with short-lived HMAC capability tokens; defer MCP server endpoints."
+      },
+      {
+        "id": "D-130",
+        "title": "Keep Google Sign-In (D-122) strictly for identity; automatically allocate one Shiftwork-managed Git workspace per company (local managed folder first, cloud storage later), and keep external GitHub repo linking opt-in via a GitHub App (EXT-01)."
+      },
+      {
+        "id": "D-131",
+        "title": "Keep the coding harness in the Shiftwork monorepo using ephemeral per-run git worktree slots with bounded local concurrency rather than 1 persistent container per agent."
+      },
+      {
+        "id": "D-132",
+        "title": "Run Shiftwork Long-Living Harness over Universal ACP (codex-acp, claude-agent-acp, agy acp) and shiftwork-mcp for both API keys and local subscriptions, adding Router/Workers, Spill-Store, Reference Graph, Watchdog, Initializer, Independent Evaluator, and 3-tier Memory/Dreaming."
+      },
+      {
+        "id": "D-133",
+        "title": "Require headless browser self-verification (verify_web_preview) plus a fresh-context Independent Evaluator for web deliverables and render built HTML outputs inside a strictly sandboxed UI preview frame alongside diffs and merge/approval controls."
       },
       {
         "id": "D-123",
@@ -608,7 +647,7 @@
       },
       {
         "id": "D-112",
-        "title": "Require a Git repo per project and a separate worktree per run. Deferred. File and repository access depends on which tasks Shiftwork supports."
+        "title": "Require a Git repo per project and a separate worktree per run. Updated by D-130 and D-131 for Shiftwork-managed company Git workspaces (RUN-05); external GitHub linking remains opt-in under EXT-01."
       }
     ],
     "Working proposals": [
@@ -664,7 +703,7 @@
     },
     {
       "title": "Browser app",
-      "description": "Google sign-in, onboarding, the New company flow, and the multi-workspace shell (company switcher, Overview, Settings, and Stage 1 Tasks/Agents/Docs empty states) are implemented. Connect live Tasks, Agents, and Docs screens next and verify against live backend PATCH and hosted Supabase."
+      "description": "Phase 2 backend endpoints for Cloud BYOK adapters, emergency kill switch, org hierarchy, working hours, costs/budgets, approvals, revisions, working memory, secrets, CSV export, and in-place Cloud ChatGPT reconnect are now implemented and verified across 66 backend unit tests and 27 PostgreSQL integration tests alongside 81 Vitest frontend tests. Browser re-checks for pause writes, working-hours saves, and revision restores plus hosted Google and live Cloud ChatGPT runs remain open."
     },
     {
       "title": "AI provider research",

@@ -25,29 +25,25 @@ export function CompanyOverview({
   const stageCards: Array<{
     section: Extract<WorkspaceSection, 'tasks' | 'agents' | 'docs'>
     title: string
-    status: string
     body: string
     cta: string
   }> = [
     {
       section: 'tasks',
       title: 'Tasks',
-      status: 'Planned for Stage 1',
-      body: 'No tasks yet. You will create work items here, assign them to an agent or take a brief to your own AI app, and keep each result on the task.',
+      body: 'Create work, assign an agent, and review results.',
       cta: 'Open Tasks',
     },
     {
       section: 'agents',
       title: 'Agents',
-      status: 'Planned for Stage 1',
-      body: 'No agents configured yet. You will add named roles such as Researcher or Writer and link each role to a supported AI account.',
+      body: 'Set up roles, instructions, permissions, and connections.',
       cta: 'Open Agents',
     },
     {
       section: 'docs',
       title: 'Company docs',
-      status: 'Planned for Stage 1',
-      body: 'No company docs yet. Plans, briefs, and decisions saved here will give future tasks and agents shared project context.',
+      body: 'Keep plans, briefs, and decisions together.',
       cta: 'Open Docs',
     },
   ]
@@ -89,16 +85,12 @@ export function CompanyOverview({
       <section className="stage-section" aria-labelledby="stage-areas-heading">
         <div className="stage-section__header">
           <h2 id="stage-areas-heading">Workspace areas</h2>
-          <p className="stage-section__sub">
-            Your workspace is ready. Tasks, agent roles, and company docs arrive next in Stage 1.
-          </p>
         </div>
 
         <div className="stage-grid">
           {stageCards.map((card) => (
             <article key={card.section} className="stage-card">
               <div className="stage-card__top">
-                <p className="stage-card__status">{card.status}</p>
                 <h3>{card.title}</h3>
                 <p className="stage-card__body">{card.body}</p>
               </div>
@@ -114,82 +106,6 @@ export function CompanyOverview({
               </a>
             </article>
           ))}
-        </div>
-      </section>
-    </div>
-  )
-}
-
-const sectionDetails: Record<
-  Extract<WorkspaceSection, 'tasks' | 'agents' | 'docs'>,
-  { title: string; lead: string; nextStep: string }
-> = {
-  tasks: {
-    title: 'Tasks',
-    lead: 'Create, assign, and track tasks for this company—whether an agent runs them or you hand a brief to your own AI app.',
-    nextStep: 'Task lists, manual handoff briefs, and scheduled runs are being added next in Stage 1.',
-  },
-  agents: {
-    title: 'Agents',
-    lead: 'Define named roles such as Researcher or Writer and choose which supported AI connection each role uses.',
-    nextStep: 'The agent directory and provider connection settings are being added next in Stage 1.',
-  },
-  docs: {
-    title: 'Company docs',
-    lead: 'Keep project plans, working notes, and confirmed decisions in one place so every task has shared context.',
-    nextStep: 'Document creation, editing, and task linking are being added next in Stage 1.',
-  },
-}
-
-export function CompanyStagePlaceholder({
-  company,
-  section,
-  onBackToOverview,
-  onEditGoal,
-}: {
-  company: Company
-  section: Extract<WorkspaceSection, 'tasks' | 'agents' | 'docs'>
-  onBackToOverview: () => void
-  onEditGoal: () => void
-}) {
-  const details = sectionDetails[section]
-  const goalText = company.goal?.trim() ?? ''
-
-  return (
-    <div className="workspace-page">
-      <header className="workspace-header">
-        <p className="eyebrow">{company.name}</p>
-        <h1>{details.title}</h1>
-        <p className="workspace-lead">{details.lead}</p>
-      </header>
-
-      <section className="goal-banner" aria-labelledby="section-goal-label">
-        <div>
-          <p id="section-goal-label" className="goal-banner__label">Company goal</p>
-          <p className="goal-banner__text">
-            {goalText || 'No goal set yet. Add a project goal in Settings so work here stays focused.'}
-          </p>
-        </div>
-        <button type="button" className="text-button" onClick={onEditGoal}>
-          {goalText ? 'Edit goal' : 'Add a goal'}
-        </button>
-      </section>
-
-      <section className="empty-panel">
-        <p className="stage-card__status">Stage 1 · Coming next</p>
-        <h2>Nothing saved in {details.title.toLowerCase()} yet</h2>
-        <p>{details.nextStep}</p>
-        <div className="empty-panel__actions">
-          <a
-            href={companyPath(company.id, 'overview')}
-            className="action-button link-button"
-            onClick={(event) => {
-              event.preventDefault()
-              onBackToOverview()
-            }}
-          >
-            Back to Overview
-          </a>
         </div>
       </section>
     </div>

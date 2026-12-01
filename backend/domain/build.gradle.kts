@@ -1,1 +1,7 @@
-// Pure domain models and state contracts (no Spring or database dependencies).
+plugins {
+	`java-library`
+}
+
+dependencies {
+	implementation(project(":common"))
+}

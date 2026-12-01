@@ -1,16 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError, fetchCompanies, fetchCompany } from './api'
 import {
   CompanyNotFound,
   CompanyOverview,
   CompanySettings,
-  CompanyStagePlaceholder,
 } from './CompanyViews'
+import type { AgentRecent } from './AgentWorkspace'
+import { WorkspaceLink, labelFor } from './WorkspaceControls'
 import { NewCompanyPage } from './NewCompanyPage'
-import { companyPath, navigateTo, useAppRoute } from './router'
+import { companyPath, navigateTo, settingsPath, useAppRoute } from './router'
 import { BrandMark } from './SignInPage'
-import type { Company, Profile, WorkspaceSection } from './types'
+import type { Agent, Company, Profile, WorkspaceSection } from './types'
 import { WorkspaceShell } from './WorkspaceShell'
+
+const AgentWorkspace = lazy(() => import('./AgentWorkspace').then((module) => ({ default: module.AgentWorkspace })))
+const ChatWorkspace = lazy(() => import('./ChatWorkspace').then((module) => ({ default: module.ChatWorkspace })))
+const TaskWorkspace = lazy(() => import('./TaskWorkspace').then((module) => ({ default: module.TaskWorkspace })))
+const ConnectionsSettings = lazy(() => import('./ConnectionSettings').then((module) => ({ default: module.ConnectionsSettings })))
+const ApprovalsWorkspace = lazy(() => import('./CompanyGovernance').then((module) => ({ default: module.ApprovalsWorkspace })))
+const EmergencyPause = lazy(() => import('./CompanyGovernance').then((module) => ({ default: module.EmergencyPause })))
+const DocsWorkspace = lazy(() => import('./DocsWorkspace').then((module) => ({ default: module.DocsWorkspace })))
+const RunnersSettings = lazy(() => import('./ConnectionSettings').then((module) => ({ default: module.RunnersSettings })))
 
 type CompaniesState =
   | { status: 'loading' }
@@ -51,6 +61,27 @@ export function WorkspaceFlow({
   signOutError: string
 }) {
   const route = useAppRoute()
+  const scope = route.kind === 'company' ? route.companyId : ''
+  const recentKey = `shiftwork.recentAgents.${scope}`
+  const [recentRevision, setRecentRevision] = useState(0)
+  const recentAgents = useMemo(() => readRecents(recentKey), [recentKey, recentRevision])
+  const saveRecents = useCallback((update: (agents: AgentRecent[]) => AgentRecent[]) => {
+    try {
+      const previous = localStorage.getItem(recentKey)
+      const next = JSON.stringify(update(readRecents(recentKey)).slice(0, 5))
+      if (previous === next) return
+      localStorage.setItem(recentKey, next)
+      setRecentRevision((value) => value + 1)
+    } catch { /* Storage may be restricted. */ }
+  }, [recentKey])
+  const visit = useCallback((agent: AgentRecent) => saveRecents((items) => {
+    const { id, name, paletteId, characterVersion } = agent
+    return [{ id, name, paletteId, characterVersion }, ...items.filter((item) => item.id !== id)]
+  }), [saveRecents])
+  const prune = useCallback((agents: Agent[]) => saveRecents((items) =>
+    items.filter((item) => agents.some((agent) => agent.id === item.id && agent.status !== 'ARCHIVED'))), [saveRecents])
+  const removeRecent = useCallback((id: string) => saveRecents((items) =>
+    items.filter((item) => item.id !== id)), [saveRecents])
   const [state, setState] = useState<CompaniesState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [missingCompanyIds, setMissingCompanyIds] = useState<Record<string, true>>({})
@@ -162,10 +193,16 @@ export function WorkspaceFlow({
       const sectionLabels: Record<WorkspaceSection, string> = {
         overview: '',
         tasks: ' · Tasks',
+        chat: ' · Chat',
         agents: ' · Agents',
         docs: ' · Docs',
         settings: ' · Settings',
+        approvals: ' · Approvals',
+        inbox: ' · Inbox',
+        directory: ' · Directory',
+        'org-chart': ' · Org chart',
       }
+      if (route.section === 'agents' && route.agentId) return
       document.title = `Shiftwork · ${activeCompany.name}${sectionLabels[route.section]}`
       return
     }
@@ -356,6 +393,7 @@ export function WorkspaceFlow({
       companies={companies}
       activeCompany={activeCompany}
       section={route.section}
+      recentAgents={recentAgents}
       profile={profile}
       onSelectCompany={handleSelectCompany}
       onSelectSection={handleSelectSection}
@@ -364,6 +402,7 @@ export function WorkspaceFlow({
       signingOut={signingOut}
       signOutError={signOutError}
     >
+      <Suspense fallback={<p role="status">Opening workspace section…</p>}>
       {route.section === 'overview' && (
         <CompanyOverview
           company={activeCompany}
@@ -371,16 +410,28 @@ export function WorkspaceFlow({
           onEditGoal={handleEditGoal}
         />
       )}
-      {(route.section === 'tasks' || route.section === 'agents' || route.section === 'docs') && (
-        <CompanyStagePlaceholder
-          company={activeCompany}
-          section={route.section}
-          onBackToOverview={() => handleSelectSection('overview')}
-          onEditGoal={handleEditGoal}
-        />
-      )}
-      {route.section === 'settings' && (
-        <CompanySettings
+      {route.section === 'docs' && <DocsWorkspace key={activeCompany.id} token={accessToken}
+        companyId={activeCompany.id} docId={route.docId} />}
+      {route.section === 'agents' && <AgentWorkspace key={activeCompany.id} token={accessToken} company={activeCompany}
+        agentId={route.agentId} tab={route.agentTab} onVisit={visit} onList={prune} onMissing={removeRecent} />}
+      {route.section === 'tasks' && <TaskWorkspace key={activeCompany.id} token={accessToken} company={activeCompany} taskId={route.taskId} />}
+      {route.section === 'chat' && <ChatWorkspace key={activeCompany.id} token={accessToken} companyId={activeCompany.id}
+        threadId={route.threadId} messageId={route.chatMessageId} />}
+      {route.section === 'settings' && <nav className="settings-sections" aria-label="Settings sections">
+        {(['general', 'connections', 'runners'] as const).map((sub) => <WorkspaceLink className="agent-nav__link"
+          aria-current={route.settingsSub === sub ? 'page' : undefined} key={sub}
+          href={settingsPath(activeCompany.id, sub)}>{labelFor(sub)}</WorkspaceLink>)}
+      </nav>}
+      {route.section === 'settings' && route.settingsSub === 'connections' &&
+        <ConnectionsSettings key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+      {route.section === 'settings' && route.settingsSub === 'runners' &&
+        <RunnersSettings key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+      {(route.section === 'settings' && (route.settingsSub === 'team' || route.settingsSub === 'compliance')
+        || ['directory', 'org-chart', 'inbox'].includes(route.section)) &&
+        <section className="work-page"><h1>{labelFor(route.settingsSub ?? route.section)}</h1><p>This section is planned for a later release.</p></section>}
+      {route.section === 'approvals' && <ApprovalsWorkspace key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+      {route.section === 'settings' && route.settingsSub === 'general' && (
+        <CompanySettings key={activeCompany.id}
           accessToken={accessToken}
           company={activeCompany}
           focusGoalOnMount={focusGoalPending}
@@ -388,6 +439,19 @@ export function WorkspaceFlow({
           onUpdated={handleUpdated}
         />
       )}
+      {route.section === 'settings' && route.settingsSub === 'general' &&
+        <EmergencyPause key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+      </Suspense>
     </WorkspaceShell>
   )
+}
+
+function readRecents(key: string): AgentRecent[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return Array.isArray(value) ? value.filter((item): item is AgentRecent =>
+      item && ['id', 'name', 'paletteId', 'characterVersion'].every((field) => typeof item[field] === 'string')).slice(0, 5) : []
+  } catch {
+    return []
+  }
 }

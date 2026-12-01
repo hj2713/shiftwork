@@ -29,13 +29,17 @@ allprojects {
 			mavenBom(SpringBootPlugin.BOM_COORDINATES)
 		}
 	}
-
 }
 
 dependencies {
-	testImplementation(project(":control-plane"))
-	testImplementation(project(":database"))
+	testImplementation(project(":common"))
 	testImplementation(project(":domain"))
+	testImplementation(project(":database"))
+	testImplementation(project(":agent-adapter"))
+	testImplementation(project(":tool-adapter"))
+	testImplementation(project(":document-engine"))
+	testImplementation(project(":execution-workspace"))
+	testImplementation(project(":control-plane"))
 
 	testImplementation("org.junit.jupiter:junit-jupiter")
 	testImplementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
@@ -50,4 +54,15 @@ dependencies {
 
 tasks.test {
 	useJUnitPlatform()
+	exclude("com/shiftwork/integration/**")
+}
+
+val integrationTest by tasks.registering(Test::class) {
+	description = "Runs Docker-backed PostgreSQL integration tests."
+	group = "verification"
+	testClassesDirs = sourceSets.test.get().output.classesDirs
+	classpath = sourceSets.test.get().runtimeClasspath
+	useJUnitPlatform()
+	include("com/shiftwork/integration/**")
+	shouldRunAfter(tasks.test)
 }

@@ -1,8 +1,9 @@
 package com.shiftwork.auth;
 
-import com.shiftwork.database.UserRepository;
+import com.shiftwork.database.repository.UserRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -34,8 +35,7 @@ public class CurrentUserController {
 	}
 
 	record ProfileSetupRequest(@NotBlank @Size(max = 120) @Pattern(regexp = "[^\\x00]*") String displayName,
-		@jakarta.validation.constraints.NotNull UserRepository.ProjectType projectType,
-		@jakarta.validation.constraints.NotNull UserRepository.WorkStyle workStyle) {
+		@NotNull UserRepository.ProjectType projectType,
+		@NotNull UserRepository.WorkStyle workStyle) {
 	}
-
 }

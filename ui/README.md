@@ -16,7 +16,7 @@ Open [http://localhost:5173](http://localhost:5173). The screen renders without 
 1. Configure a Google OAuth web client and enable Google in your development Supabase project. In Google Cloud, register the Supabase Auth callback URL shown in the provider settings. In Supabase Auth, add `http://localhost:5173/auth/callback` to the redirect allowlist. [Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
 2. Copy `ui/.env.example` to `ui/.env.local`. Set `VITE_SUPABASE_URL` to the project origin and `VITE_SUPABASE_PUBLISHABLE_KEY` to its `sb_publishable_…` key. Restart Vite after editing the file.
 3. Start [the backend with the same Supabase Auth project](../backend/README.md#use-hosted-supabase-auth-with-the-local-backend). Vite forwards `/api` to Spring Boot on port 8080.
-4. Choose **Continue with Google**. After the PKCE callback, Shiftwork calls `GET /api/me` with the Supabase access token and shows the profile returned by Spring Boot. Refresh the home screen to check that the session survives, then choose **Sign out** and verify the sign-in screen returns.
+4. Choose **Sign in with Google**. After the PKCE callback, Shiftwork calls `GET /api/me` with the Supabase access token and shows the profile returned by Spring Boot. Refresh the home screen to check that the session survives, then choose **Sign out** and verify the sign-in screen returns.
 
 ## Build and serve
 

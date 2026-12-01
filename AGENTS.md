@@ -9,6 +9,7 @@ Start with [README.md](README.md) for the product, then [project status](docs/pl
 - Sync [the dashboard](docs/index.html) when status, decisions, or PRDs change. Assign clear file ownership when agents work in parallel.
 - Use Paperclip only as a read-only reference. The [source notes](docs/reference/PAPERCLIP-BASELINE.md) describe an earlier study.
 - Before designing, editing, or reviewing the browser UI, read [Taste’s design guidance](.agents/skills/design-taste-frontend/SKILL.md) and check the affected screens at desktop and mobile sizes. See the [browser app guide](ui/README.md) for setup.
+- During design and architecture work, proactively bring out-of-the-box options to the table, research feasibility and mechanics before eliminating ideas, and explain the underlying trade-offs so decisions are collaborative and educational.
 
 Use the connected Supermemory tool or the CLI. Keep credentials out of output and commits.
 

@@ -1,13 +1,13 @@
 package com.shiftwork.auth;
 
-import com.shiftwork.database.UserRepository;
+import com.shiftwork.database.repository.UserRepository;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class CurrentUserService {
@@ -20,7 +20,6 @@ public class CurrentUserService {
 
 	public CurrentUserProfile loadCurrentUser(AuthenticatedUser user) {
 		var profile = users.loadAndRecordActivity(identity(user), LocalDate.now(ZoneOffset.UTC));
-		var activity = profile.activity();
 		return toProfile(profile);
 	}
 
@@ -52,5 +51,4 @@ public class CurrentUserService {
 	private static UserRepository.Identity identity(AuthenticatedUser user) {
 		return new UserRepository.Identity(user.issuer(), user.subject(), user.email(), user.displayName(), user.issuedAt());
 	}
-
 }

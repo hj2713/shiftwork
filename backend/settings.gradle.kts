@@ -1,7 +1,12 @@
 rootProject.name = "shiftwork-backend"
 
 include(
-	"control-plane",
+	"common",
+	"domain",
 	"database",
-	"domain"
+	"agent-adapter",
+	"tool-adapter",
+	"document-engine",
+	"execution-workspace",
+	"control-plane"
 )

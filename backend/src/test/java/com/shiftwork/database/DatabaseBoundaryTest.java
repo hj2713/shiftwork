@@ -1,6 +1,8 @@
 package com.shiftwork.database;
 
 import com.shiftwork.auth.CurrentUserService;
+import com.shiftwork.auth.company.OwnerOnlyCompanyAuthorizer;
+import com.shiftwork.database.repository.*;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -11,29 +13,62 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 class DatabaseBoundaryTest {
 
 	private static final String DATABASE = "com.shiftwork.database..";
+	private static final String POSTGRES_IMPL = "com.shiftwork.database.postgres..";
 	private static final JavaClasses PRODUCTION_CLASSES = new ClassFileImporter()
 		.withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
 		.importPackages("com.shiftwork");
 
 	@Test
-	void databaseTechnologyStaysInsideTheDatabasePackage() {
-		noClasses().that().resideOutsideOfPackage(DATABASE)
+	void databaseTechnologyAndPostgresImplsStayInsidePostgresPackage() {
+		noClasses().that().resideOutsideOfPackage(POSTGRES_IMPL)
 			.should().dependOnClassesThat().resideInAnyPackage(
 				"java.sql..", "javax.sql..", "org.jooq..", "org.postgresql..", "org.flywaydb..",
-				"org.springframework.jdbc..", "com.shiftwork.database.generated..")
+				"org.springframework.jdbc..", POSTGRES_IMPL, "com.shiftwork.database.generated..")
 			.check(PRODUCTION_CLASSES);
 	}
 
 	@Test
 	void onlyOwningServicesDependOnRepositoryInterfaces() {
-		assertOnlyServiceUsesRepository(CurrentUserService.class.getName(), UserRepository.class);
-		assertOnlyServiceUsesRepository("com.shiftwork.company.CompanyService", CompanyRepository.class);
+		assertOnlyClassesUseRepository(RunnerRepository.class, "com.shiftwork.runner.RunnerService");
+		assertOnlyClassesUseRepository(ConnectionRepository.class, "com.shiftwork.connection.ConnectionService");
+		assertOnlyClassesUseRepository(AgentRepository.class, "com.shiftwork.agent.AgentService");
+		assertOnlyClassesUseRepository(AuditRepository.class, "com.shiftwork.audit.core.AuditService");
+		assertOnlyClassesUseRepository(DocumentRepository.class, "com.shiftwork.doc.DocumentService");
+		assertOnlyClassesUseRepository(TaskRepository.class, "com.shiftwork.task.TaskService");
+		assertOnlyClassesUseRepository(TaskRunRepository.class, "com.shiftwork.run.RunService");
+		assertOnlyClassesUseRepository(ChatRepository.class, "com.shiftwork.chat.ChatService");
+		assertOnlyClassesUseRepository(ToolGrantRepository.class, "com.shiftwork.tools.ToolGrantService");
+		assertOnlyClassesUseRepository(CostBudgetRepository.class, "com.shiftwork.governance.CostBudgetService");
+		assertOnlyClassesUseRepository(ApprovalRepository.class, "com.shiftwork.governance.ApprovalService");
+		assertOnlyClassesUseRepository(AgentMemoryRepository.class, "com.shiftwork.governance.AgentMemoryService");
+		assertOnlyClassesUseRepository(AgentSecretRepository.class, "com.shiftwork.governance.AgentSecretService");
+		assertOnlyClassesUseRepository(UserRepository.class, CurrentUserService.class.getName());
+		assertOnlyClassesUseRepository(CompanyRepository.class,
+			"com.shiftwork.company.CompanyService", OwnerOnlyCompanyAuthorizer.class.getName());
 	}
 
-	private static void assertOnlyServiceUsesRepository(String service, Class<?> repository) {
-		noClasses().that().resideOutsideOfPackage(DATABASE).and().doNotHaveFullyQualifiedName(service)
-			.should().dependOnClassesThat().haveFullyQualifiedName(repository.getName())
+	@Test
+	void commonAndDomainStayFrameworkAndDatabaseFree() {
+		noClasses().that().resideInAnyPackage("com.shiftwork.common..", "com.shiftwork.domain..")
+			.should().dependOnClassesThat().resideInAnyPackage(
+				"org.springframework..", "jakarta..", "org.jooq..", "java.sql..", "javax.sql..", DATABASE)
 			.check(PRODUCTION_CLASSES);
 	}
 
+	@Test
+	void adaptersToolsAndDocumentEngineStayDecoupledFromWebAndDatabase() {
+		noClasses().that().resideInAnyPackage("com.shiftwork.adapter..", "com.shiftwork.tool..", "com.shiftwork.document..")
+			.should().dependOnClassesThat().resideInAnyPackage(
+				DATABASE, "org.jooq..", "java.sql..", "javax.sql..", "org.springframework.web..")
+			.check(PRODUCTION_CLASSES);
+	}
+
+	private static void assertOnlyClassesUseRepository(Class<?> repository, String... allowedClasses) {
+		var rule = noClasses().that().resideOutsideOfPackage(DATABASE);
+		for (String allowed : allowedClasses) {
+			rule = rule.and().doNotHaveFullyQualifiedName(allowed);
+		}
+		rule.should().dependOnClassesThat().haveFullyQualifiedName(repository.getName())
+			.check(PRODUCTION_CLASSES);
+	}
 }

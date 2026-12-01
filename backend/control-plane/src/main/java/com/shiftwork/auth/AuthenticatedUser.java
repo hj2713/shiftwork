@@ -9,7 +9,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 public record AuthenticatedUser(String issuer, UUID subject, String email, String displayName, Instant issuedAt)
 	implements Principal {
 
-	static AuthenticatedUser fromJwt(Jwt jwt, UUID subject, String email) {
+	public static AuthenticatedUser fromJwt(Jwt jwt, UUID subject, String email) {
 		return new AuthenticatedUser(jwt.getIssuer().toString(), subject, email, displayName(jwt), jwt.getIssuedAt());
 	}
 
@@ -31,5 +31,4 @@ public record AuthenticatedUser(String issuer, UUID subject, String email, Strin
 		}
 		return null;
 	}
-
 }

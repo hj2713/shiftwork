@@ -15,7 +15,7 @@ Paperclip is a reference for company, agent, and task management. Shiftwork's fo
 
 The company creator signs in with Google and is the only person who can access that workspace. Invitations and team roles come later. With an officially supported connection, agents can write answers, publish or edit company documents, and assign work to other active agents in the same company. File and repository actions can come later.
 
-We'll start with whichever provider officially supports running work from the hosted app through a user's subscription. If a connection is unavailable, the owner can take a task to their usual AI app and bring the result back. Scheduled runs stay queued until a connection is available.
+The first execution path uses an opt-in runner on the owner’s device. It can use local Codex sign-in or a device-local provider API key. Server-side key execution is planned for Phase 2. If a connection is unavailable, the owner can take a task to their usual AI app and bring the result back. Scheduled runs stay queued until a connection is available.
 
 ## What to read next
 

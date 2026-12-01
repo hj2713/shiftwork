@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { companyMonogram } from './companyHelpers'
-import { companyPath } from './router'
+import { AgentAvatar } from './AgentAvatar'
+import type { AgentRecent } from './AgentWorkspace'
+import { WorkspaceLink } from './WorkspaceControls'
+import { agentPath, companyPath } from './router'
 import type { Company, Profile, WorkspaceSection } from './types'
 
 const navItems: Array<{ id: WorkspaceSection; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'tasks', label: 'Tasks' },
+  { id: 'chat', label: 'Chat' },
   { id: 'agents', label: 'Agents' },
   { id: 'docs', label: 'Docs' },
+  { id: 'approvals', label: 'Approvals' },
   { id: 'settings', label: 'Settings' },
 ]
 
@@ -29,6 +34,11 @@ function NavIcon({ id }: { id: WorkspaceSection }) {
           <path d="M11.5 6.5h5M4.5 13.5h12M4.5 10h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       )
+    case 'chat':
+      return <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+        <path d="M16.5 10a6.5 6.5 0 0 1-6.5 6.5H4l.9-2.7A6.5 6.5 0 1 1 16.5 10Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M7.6 10h4.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
     case 'agents':
       return (
         <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
@@ -43,6 +53,11 @@ function NavIcon({ id }: { id: WorkspaceSection }) {
           <path d="M11.5 3.5V7H15M7.5 10.5h5M7.5 13.5h3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       )
+    case 'approvals':
+      return <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+        <path d="m10 2.5 6 2v4.4c0 3.7-2.5 6.6-6 8.6-3.5-2-6-4.9-6-8.6V4.5l6-2Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="m7.2 9.5 1.8 1.8 3.8-3.7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
     case 'settings':
       return (
         <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
@@ -56,6 +71,7 @@ function NavIcon({ id }: { id: WorkspaceSection }) {
 export function WorkspaceShell({
   companies,
   activeCompany,
+  recentAgents = [],
   section,
   profile,
   onSelectCompany,
@@ -67,6 +83,7 @@ export function WorkspaceShell({
   children,
 }: {
   companies: Company[]
+  recentAgents?: AgentRecent[]
   activeCompany: Company | undefined
   section: WorkspaceSection
   profile: Profile
@@ -303,6 +320,13 @@ export function WorkspaceShell({
               })}
             </nav>
           )}
+          {activeCompany && recentAgents.length > 0 && <nav className="sidebar-nav" aria-label="Recent agents">
+            <p className="recent-heading">Recents</p>
+            {recentAgents.map((agent) => <WorkspaceLink key={agent.id} className="sidebar-nav__link"
+              href={agentPath(activeCompany.id, agent.id)} onClick={() => setMobileNavOpen(false)}>
+              <AgentAvatar agent={agent} size={24} /><span>{agent.name}</span>
+            </WorkspaceLink>)}
+          </nav>}
         </div>
 
         <div className="workspace-sidebar__footer">

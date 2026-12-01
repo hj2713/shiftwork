@@ -1,0 +1,17 @@
+package com.shiftwork.domain;
+
+public enum ConnectionAuthKind {
+	LOCAL_CHATGPT_SUBSCRIPTION,
+	LOCAL_CLAUDE_SUBSCRIPTION,
+	LOCAL_ANTIGRAVITY_SUBSCRIPTION,
+	LOCAL_API_KEY,
+	SERVER_API_KEY,
+	CLOUD_SIWC_OAUTH,
+	MANUAL_HANDOFF;
+
+	public boolean isLocalCliSubscription() {
+		return this == LOCAL_CHATGPT_SUBSCRIPTION
+			|| this == LOCAL_CLAUDE_SUBSCRIPTION
+			|| this == LOCAL_ANTIGRAVITY_SUBSCRIPTION;
+	}
+}
