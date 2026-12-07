@@ -16,6 +16,8 @@ import { WorkspaceShell } from './WorkspaceShell'
 const AgentWorkspace = lazy(() => import('./AgentWorkspace').then((module) => ({ default: module.AgentWorkspace })))
 const ChatWorkspace = lazy(() => import('./ChatWorkspace').then((module) => ({ default: module.ChatWorkspace })))
 const TaskWorkspace = lazy(() => import('./TaskWorkspace').then((module) => ({ default: module.TaskWorkspace })))
+const CompanyMemory = lazy(() => import('./CompanyMemory').then((module) => ({ default: module.CompanyMemory })))
+const GitHubSettings = lazy(() => import('./GitHubSettings').then((module) => ({ default: module.GitHubSettings })))
 const ConnectionsSettings = lazy(() => import('./ConnectionSettings').then((module) => ({ default: module.ConnectionsSettings })))
 const ApprovalsWorkspace = lazy(() => import('./CompanyGovernance').then((module) => ({ default: module.ApprovalsWorkspace })))
 const EmergencyPause = lazy(() => import('./CompanyGovernance').then((module) => ({ default: module.EmergencyPause })))
@@ -408,6 +410,22 @@ export function WorkspaceFlow({
     )
   }
 
+  if (route.section === 'chat') {
+    return (
+      <Suspense fallback={<p role="status" className="chat-loading-fullscreen">Opening chat workspace…</p>}>
+        <ChatWorkspace
+          key={activeCompany.id}
+          token={accessToken}
+          companyId={activeCompany.id}
+          companyName={activeCompany.name}
+          threadId={route.threadId}
+          messageId={route.chatMessageId}
+          onExitChat={() => handleSelectSection('overview')}
+        />
+      </Suspense>
+    )
+  }
+
   return (
     <WorkspaceShell
       companies={companies}
@@ -436,17 +454,19 @@ export function WorkspaceFlow({
       {route.section === 'agents' && <AgentWorkspace key={activeCompany.id} token={accessToken} company={activeCompany}
         agentId={route.agentId} tab={route.agentTab} onVisit={visit} onList={prune} onMissing={removeRecent} onRadarChanged={() => setRadarTick((t) => t + 1)} />}
       {route.section === 'tasks' && <TaskWorkspace key={activeCompany.id} token={accessToken} company={activeCompany} profile={profile} taskId={route.taskId} onRadarChanged={() => setRadarTick((t) => t + 1)} />}
-      {route.section === 'chat' && <ChatWorkspace key={activeCompany.id} token={accessToken} companyId={activeCompany.id}
-        threadId={route.threadId} messageId={route.chatMessageId} />}
       {route.section === 'settings' && <nav className="settings-sections" aria-label="Settings sections">
-        {(['general', 'connections', 'runners'] as const).map((sub) => <WorkspaceLink className="agent-nav__link"
+        {(['general', 'connections', 'runners', 'memory', 'github'] as const).map((sub) => <WorkspaceLink className="agent-nav__link"
           aria-current={route.settingsSub === sub ? 'page' : undefined} key={sub}
-          href={settingsPath(activeCompany.id, sub)}>{labelFor(sub)}</WorkspaceLink>)}
+          href={settingsPath(activeCompany.id, sub)}>{sub === 'memory' ? 'Memory & Skills' : sub === 'github' ? 'GitHub App' : labelFor(sub)}</WorkspaceLink>)}
       </nav>}
       {route.section === 'settings' && route.settingsSub === 'connections' &&
         <ConnectionsSettings key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
       {route.section === 'settings' && route.settingsSub === 'runners' &&
         <RunnersSettings key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+      {route.section === 'settings' && route.settingsSub === 'memory' &&
+        <CompanyMemory key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
+      {route.section === 'settings' && route.settingsSub === 'github' &&
+        <GitHubSettings key={activeCompany.id} token={accessToken} companyId={activeCompany.id} />}
       {(route.section === 'settings' && (route.settingsSub === 'team' || route.settingsSub === 'compliance')
         || ['directory', 'org-chart', 'inbox'].includes(route.section)) &&
         <section className="work-page"><h1>{labelFor(route.settingsSub ?? route.section)}</h1><p>This section is planned for a later release.</p></section>}

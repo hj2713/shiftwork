@@ -143,6 +143,18 @@ export async function prepareRunWorkspace(run, { client, workspaceRoot, env = pr
     workDir: worktreeDir,
     runBranch,
     baseCommitSha,
+    async writeTreeSnapshot() {
+      await tryGit(worktreeDir, gitHome, ['add', '-A'], env)
+      await tryGit(worktreeDir, gitHome, ['reset', '-q', '--', '.env', '.env.*', '*.key', '*.pem', '*.p12'], env)
+      const res = await runGit(worktreeDir, gitHome, ['write-tree'], env)
+      return res.stdout.trim()
+    },
+    async restoreTreeSnapshot(treeSha) {
+      if (!treeSha || !/^[0-9a-fA-F]{7,64}$/.test(treeSha.trim())) {
+        throw new Error(`Invalid treeSha: ${treeSha}`)
+      }
+      await runGit(worktreeDir, gitHome, ['read-tree', '--reset', '-u', treeSha.trim()], env)
+    },
     async inspectOutcome() {
       await autoCommitDirtyWorktree()
       const head = await tryGit(worktreeDir, gitHome, ['rev-parse', '--verify', 'HEAD'], env)

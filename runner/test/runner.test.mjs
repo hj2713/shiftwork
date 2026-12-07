@@ -160,7 +160,7 @@ if (args[0] === 'login') {
 } else {
   const points = args.flatMap((arg, i) => arg === '--disable' ? [args[i + 1]] : [])
   if (!args.includes('--ephemeral') || !args.includes('--ignore-user-config')
-      || !args.includes('read-only') || !points.includes('shell_tool') || !points.includes('unified_exec')) process.exit(3)
+      || !args.includes('workspace-write') || !points.includes('shell_tool') || !points.includes('unified_exec')) process.exit(3)
   let prompt = ''
   process.stdin.setEncoding('utf8')
   process.stdin.on('data', part => prompt += part)

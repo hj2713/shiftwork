@@ -49,6 +49,8 @@ public class AuthSecurityConfiguration {
 			.authorizeHttpRequests(auth -> auth
 				.dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
 				.requestMatchers(HttpMethod.GET, "/api/health", "/actuator/health", "/actuator/info").permitAll()
+				.requestMatchers(HttpMethod.GET, "/api/preview/runs/**").permitAll()
+				.requestMatchers(HttpMethod.POST, "/api/webhooks/github").permitAll()
 				.requestMatchers(HttpMethod.GET, "/api/oauth/openai-siwc/callback", "/api/oauth/google-gmail/callback").permitAll()
 				.requestMatchers(HttpMethod.GET, "/api/oauth/openai-siwc/authorize", "/api/oauth/google-gmail/authorize").hasAuthority(HUMAN_AUTHORITY)
 				.requestMatchers(HttpMethod.GET, "/api/me").hasAuthority(HUMAN_AUTHORITY)

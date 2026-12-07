@@ -14,6 +14,7 @@ import com.shiftwork.domain.*;
 import com.shiftwork.domain.TaskModels.TaskActivityChange;
 import com.shiftwork.domain.TaskPhase4Models.ExternalObjectRef;
 import com.shiftwork.domain.TaskPhase4Models.TaskDiffStat;
+import com.shiftwork.domain.TaskPhase4Models.TaskReviewDecision;
 import com.shiftwork.domain.TaskPhase4Models.TaskWorkProduct;
 import com.shiftwork.domain.TaskPhase4Models.TaskWorkProductSummaryCounts;
 import com.shiftwork.run.RunService;
@@ -22,6 +23,7 @@ import com.shiftwork.workspace.ExecutionWorkspaceManager.RunCommitInfo;
 import com.shiftwork.workspace.ExecutionWorkspaceManager.RunDiffInspection;
 import java.util.*;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,12 +60,22 @@ public class TaskWorkProductService {
 		boolean fastForward
 	) {}
 
+	public record ApproveAndMergeResult(
+		WorkProductMergeView merge,
+		TaskReviewDecision reviewDecision,
+		TaskStatus taskStatus
+	) {}
+
 	private final TaskWorkProductRepository workProducts;
 	private final CompanyService companies;
 	private final ObjectProvider<TaskService> taskServiceProvider;
 	private final CompanyWorkspaceService workspaceService;
 	private final ObjectProvider<RunService> runServiceProvider;
+	private final ObjectProvider<TaskReviewService> reviewServiceProvider;
 	private final AuditService audit;
+	@Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private com.shiftwork.company.GitHubAppService githubAppService;
 
 	TaskWorkProductService(
 		TaskWorkProductRepository workProducts,
@@ -73,11 +85,25 @@ public class TaskWorkProductService {
 		ObjectProvider<RunService> runServiceProvider,
 		AuditService audit
 	) {
+		this(workProducts, companies, taskServiceProvider, workspaceService, runServiceProvider, null, audit);
+	}
+
+	@Autowired
+	TaskWorkProductService(
+		TaskWorkProductRepository workProducts,
+		CompanyService companies,
+		ObjectProvider<TaskService> taskServiceProvider,
+		CompanyWorkspaceService workspaceService,
+		ObjectProvider<RunService> runServiceProvider,
+		ObjectProvider<TaskReviewService> reviewServiceProvider,
+		AuditService audit
+	) {
 		this.workProducts = workProducts;
 		this.companies = companies;
 		this.taskServiceProvider = taskServiceProvider;
 		this.workspaceService = workspaceService;
 		this.runServiceProvider = runServiceProvider;
+		this.reviewServiceProvider = reviewServiceProvider;
 		this.audit = audit;
 	}
 
@@ -381,6 +407,94 @@ public class TaskWorkProductService {
 		audit.record(companyId, null, wp.runId(), actor, AuditAction.TASK_WORK_PRODUCT_MERGED,
 			"TASK", taskId, "Merged branch " + sourceBranch);
 		return new WorkProductMergeView(updated, result.targetBranch(), result.mergeCommitSha(), result.fastForward());
+	}
+
+	@Transactional
+	public ApproveAndMergeResult approveAndMerge(
+		AuthenticatedUser user,
+		UUID companyId,
+		UUID taskId,
+		UUID workProductId,
+		String commitMessage,
+		String note,
+		String expectedHeadCommitSha,
+		Integer expectedContractVersion,
+		Boolean markTaskDone
+	) {
+		UUID actor = companies.requireOwner(user, companyId);
+		TaskService tasks = taskServiceProvider.getObject();
+		Detail task = tasks.runtimeTask(companyId, taskId, actor);
+		if (expectedContractVersion != null && task.summary().contractVersion() != expectedContractVersion) {
+			throw ApiException.conflict("STALE_CONTRACT",
+				"Task contract version changed (expected " + expectedContractVersion + ", actual "
+					+ task.summary().contractVersion() + "); refresh before approving and merging.");
+		}
+		TaskWorkProduct wp;
+		if (workProductId != null) {
+			wp = workProducts.findById(companyId, taskId, workProductId).orElseThrow(ApiException::notFound);
+		} else {
+			var all = workProducts.listByTask(companyId, taskId);
+			wp = all.stream()
+				.filter(p -> p.productType() == TaskWorkProductType.PULL_REQUEST
+					&& p.provider() == TaskWorkProductProvider.GITHUB
+					&& (p.status() == TaskWorkProductStatus.ACTIVE || p.status() == TaskWorkProductStatus.READY_FOR_REVIEW))
+				.findFirst()
+				.or(() -> all.stream()
+					.filter(p -> p.productType() == TaskWorkProductType.BRANCH && !TextUtils.isBlank(p.branchName()))
+					.findFirst())
+				.orElseThrow(() -> ApiException.invalid("WORK_PRODUCT_NOT_MERGEABLE",
+					"No mergeable branch or pull request work product found on task"));
+		}
+		if (wp.status() == TaskWorkProductStatus.MERGED) {
+			throw ApiException.conflict("ALREADY_MERGED", "Work product is already merged");
+		}
+		if (wp.status() == TaskWorkProductStatus.CLOSED) {
+			throw ApiException.invalid("WORK_PRODUCT_NOT_MERGEABLE", "Closed work products cannot be merged");
+		}
+		if (!TextUtils.isBlank(expectedHeadCommitSha)
+			&& !expectedHeadCommitSha.strip().equals(TextUtils.stripToNull(wp.commitSha()))) {
+			throw ApiException.conflict("STALE_HEAD",
+				"Branch head commit changed (expected " + expectedHeadCommitSha.strip() + ", actual "
+					+ TextUtils.defaultIfBlank(wp.commitSha(), "none") + "); inspect updated diff first.");
+		}
+
+		WorkProductMergeView mergeView;
+		if (wp.productType() == TaskWorkProductType.PULL_REQUEST && wp.provider() == TaskWorkProductProvider.GITHUB) {
+			if (githubAppService == null || TextUtils.isBlank(wp.externalId())) {
+				throw ApiException.invalid("GITHUB_PR_MERGE_UNAVAILABLE", "GitHub App merge is not configured for this PR");
+			}
+			long prNumber = Long.parseLong(wp.externalId().strip());
+			var prMerge = githubAppService.mergePullRequest(companyId, prNumber,
+				TextUtils.defaultIfBlank(commitMessage, wp.title()), wp.commitSha());
+			if (!prMerge.merged()) {
+				throw ApiException.conflict("GITHUB_MERGE_FAILED", prMerge.message());
+			}
+			TaskWorkProduct updated = workProducts.update(
+				companyId, taskId, wp.id(), null, null, TaskWorkProductStatus.MERGED, null, null, wp.metadata())
+				.orElse(wp);
+			mergeView = new WorkProductMergeView(updated, "github", prMerge.sha(), false);
+		} else {
+			mergeView = mergeBranchWorkProduct(user, companyId, taskId, wp.id(), commitMessage);
+		}
+		TaskReviewDecision decision = null;
+		TaskReviewService reviewService = reviewServiceProvider == null ? null : reviewServiceProvider.getIfAvailable();
+		if (reviewService != null) {
+			decision = reviewService.submitHumanDecision(
+				user,
+				companyId,
+				taskId,
+				TaskReviewOutcome.APPROVED,
+				TextUtils.defaultIfBlank(note, "Approved and merged " + wp.branchName()),
+				wp.runId(),
+				wp.id(),
+				null
+			);
+		}
+		TaskStatus finalTaskStatus = task.summary().status();
+		if (markTaskDone == null || Boolean.TRUE.equals(markTaskDone)) {
+			finalTaskStatus = tasks.tryTransitionToDoneAfterMerge(user, companyId, taskId);
+		}
+		return new ApproveAndMergeResult(mergeView, decision, finalTaskStatus);
 	}
 
 	@Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)

@@ -8,6 +8,7 @@ supabase/.temp/
 # Java / Maven / Gradle
 target/
 build/
+**/bin/
 .gradle/
 *.jar
 *.war
@@ -22,6 +23,7 @@ replay_pid*
 !backend/gradle/wrapper/gradle-wrapper.jar
 
 # Node / Vite (ui/)
+**/node_modules/
 ui/node_modules/
 ui/dist/
 ui/dist-ssr/

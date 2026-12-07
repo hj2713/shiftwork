@@ -1,15 +1,8 @@
 spring:
+  config:
+    import: classpath:shiftwork-database.yml
   application:
     name: shiftwork-backend
-  datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:54322/shiftwork}
-    username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:postgres}
-  flyway:
-    enabled: true
-    locations: classpath:db/migration
-  jooq:
-    sql-dialect: POSTGRES
   security:
     oauth2:
       resourceserver:
@@ -29,4 +22,43 @@ management:
       show-details: when_authorized
 
 shiftwork:
-  storage-dir: ${SHIFTWORK_STORAGE_DIR:./data/storage}
+  storage-dir: ${SHIFTWORK_STORAGE_DIR:${user.home}/.shiftwork/storage}
+  web-origin: ${SHIFTWORK_WEB_ORIGIN:}
+  vault-master-key-base64: ${SHIFTWORK_VAULT_KEY:}
+  capability-signing-key: ${SHIFTWORK_CAPABILITY_SIGNING_KEY:}
+  local-chatgpt:
+    enabled: ${SHIFTWORK_LOCAL_CHATGPT_ENABLED:true}
+  local-cli:
+    enabled: ${SHIFTWORK_LOCAL_CLI_ENABLED:true}
+  server-api-key:
+    enabled: ${SHIFTWORK_SERVER_API_KEY_ENABLED:true}
+    openai-base-url: ${SHIFTWORK_OPENAI_BASE_URL:https://api.openai.com}
+    anthropic-base-url: ${SHIFTWORK_ANTHROPIC_BASE_URL:https://api.anthropic.com}
+    gemini-base-url: ${SHIFTWORK_GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+  google-gmail:
+    client-id: ${SHIFTWORK_GOOGLE_GMAIL_CLIENT_ID:}
+    client-secret: ${SHIFTWORK_GOOGLE_GMAIL_CLIENT_SECRET:}
+    redirect-uri: ${SHIFTWORK_GOOGLE_GMAIL_REDIRECT_URI:}
+    auth-url: ${SHIFTWORK_GOOGLE_GMAIL_AUTH_URL:https://accounts.google.com/o/oauth2/v2/auth}
+    token-url: ${SHIFTWORK_GOOGLE_GMAIL_TOKEN_URL:https://oauth2.googleapis.com/token}
+    api-base-url: ${SHIFTWORK_GOOGLE_GMAIL_API_BASE_URL:https://gmail.googleapis.com}
+  openai-siwc:
+    client-id: ${SHIFTWORK_OPENAI_SIWC_CLIENT_ID:}
+    client-secret: ${SHIFTWORK_OPENAI_SIWC_CLIENT_SECRET:}
+    authorize-url: ${SHIFTWORK_OPENAI_SIWC_AUTHORIZE_URL:https://auth.openai.com/api/accounts/authorize}
+    token-url: ${SHIFTWORK_OPENAI_SIWC_TOKEN_URL:https://auth.openai.com/api/accounts/oauth/token}
+    redirect-uri: ${SHIFTWORK_OPENAI_SIWC_REDIRECT_URI:}
+    responses-url: ${SHIFTWORK_OPENAI_RESPONSES_URL:https://api.openai.com/v1/responses}
+    models-url: ${SHIFTWORK_OPENAI_MODELS_URL:https://api.openai.com/v1/models}
+  public-api-url: ${SHIFTWORK_PUBLIC_API_URL:http://127.0.0.1:${SERVER_PORT:8080}}
+  acp:
+    server-enabled: ${SHIFTWORK_ACP_SERVER_ENABLED:true}
+    command-override: ${SHIFTWORK_ACP_COMMAND_OVERRIDE:}
+    mcp-command: ${SHIFTWORK_MCP_COMMAND:node}
+    mcp-script-path: ${SHIFTWORK_MCP_SCRIPT_PATH:../runner/src/shiftwork-mcp.mjs}
+  evaluator:
+    enabled: ${SHIFTWORK_EVALUATOR_ENABLED:true}
+    max-rounds: ${SHIFTWORK_EVALUATOR_MAX_ROUNDS:2}
+  preview:
+    token-ttl-sec: ${SHIFTWORK_PREVIEW_TOKEN_TTL_SEC:900}
+    base-url: ${SHIFTWORK_PREVIEW_BASE_URL:}

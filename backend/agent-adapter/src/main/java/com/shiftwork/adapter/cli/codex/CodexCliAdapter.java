@@ -105,9 +105,12 @@ public final class CodexCliAdapter extends AbstractCliAgentAdapter {
 
 	@Override
 	protected List<String> buildExecuteCommand(String cliBinary, RunnerProtocol.RunPayload payload, int timeoutSec) {
+		String sandboxMode = (payload != null && payload.acp() != null && !payload.acp().allowWorkspaceWrite())
+			? "read-only"
+			: "workspace-write";
 		return List.of(
 			cliBinary, "exec", "--ignore-user-config", "--skip-git-repo-check", "--ephemeral",
-			"--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
+			"--sandbox", sandboxMode, "--disable", "shell_tool", "--disable", "unified_exec",
 			"--disable", "multi_agent", "-c", "web_search=\"disabled\"", "--json", "-"
 		);
 	}

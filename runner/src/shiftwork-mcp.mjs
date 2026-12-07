@@ -2,6 +2,7 @@
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { apiOrigin } from './protocol.mjs'
+import { runWebPreviewVerification } from './web-preview-verifier.mjs'
 
 export const SHIFTWORK_MCP_TOOLS = [
   {
@@ -87,6 +88,77 @@ export const SHIFTWORK_MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'verify_web_preview',
+    description: 'Serve generated HTML/CSS/JS inside the isolated run worktree and verify it in headless Chromium across desktop (1440x900) and mobile (390x844) viewports, capturing console/page errors, failed assets, broken images, horizontal overflow, and screenshots.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entryPath: { type: 'string', description: 'Entry HTML file relative to worktree root (default: index.html).' },
+        routes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Routes to inspect (default: ["/"]).',
+        },
+        waitMs: { type: 'integer', description: 'Post-load settle delay in milliseconds (default: 350).' },
+      },
+    },
+  },
+  {
+    name: 'shiftwork_sync_milestones',
+    description: 'Sync feature_list.json progress milestones for the current Shiftwork run.',
+    inputSchema: {
+      type: 'object',
+      required: ['items'],
+      properties: {
+        initScriptPath: { type: 'string' },
+        items: { type: 'array', items: { type: 'object' } },
+      },
+    },
+  },
+  {
+    name: 'shiftwork_memory_recall',
+    description: 'Search 3-tier Shiftwork memories and learned SKILL.md playbooks relevant to the current task or error.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer' },
+      },
+    },
+  },
+  {
+    name: 'shiftwork_memory_write',
+    description: 'Persist a concise episodic or archival memory record for future runs.',
+    inputSchema: {
+      type: 'object',
+      required: ['memoryKey', 'content'],
+      properties: {
+        tier: { type: 'string', enum: ['CORE', 'EPISODIC', 'ARCHIVAL'] },
+        scope: { type: 'string', enum: ['AGENT', 'TASK', 'COMPANY'] },
+        memoryKey: { type: 'string' },
+        title: { type: 'string' },
+        content: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        importance: { type: 'integer' },
+      },
+    },
+  },
+  {
+    name: 'shiftwork_skill_save',
+    description: 'Synthesize and save a reusable .agents/skills/<slug>/SKILL.md playbook after a verified solution.',
+    inputSchema: {
+      type: 'object',
+      required: ['slug', 'skillMarkdown'],
+      properties: {
+        slug: { type: 'string' },
+        title: { type: 'string' },
+        summary: { type: 'string' },
+        skillMarkdown: { type: 'string' },
+        triggerKeywords: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
 ]
 
 const TOOL_ENDPOINTS = {
@@ -96,9 +168,60 @@ const TOOL_ENDPOINTS = {
   shiftwork_publish_artifact: '/api/mcp/tools/publish-artifact',
   shiftwork_spill_read: '/api/mcp/tools/spill-read',
   gmail_search_recent: '/api/mcp/tools/gmail-search',
+  verify_web_preview: '/api/mcp/tools/verify-web-preview',
+  shiftwork_sync_milestones: '/api/mcp/tools/sync-milestones',
+  shiftwork_memory_recall: '/api/mcp/tools/memory-recall',
+  shiftwork_memory_write: '/api/mcp/tools/memory-write',
+  shiftwork_skill_save: '/api/mcp/tools/skill-save',
 }
 
-export async function invokeMcpBridgeTool(toolName, args, { origin, token, fetchImpl = fetch }) {
+export async function invokeMcpBridgeTool(toolName, args, { origin, token, fetchImpl = fetch, workDir = process.cwd() } = {}) {
+  if (toolName === 'verify_web_preview') {
+    const verification = await runWebPreviewVerification({
+      workDir: args?.workDir || workDir,
+      entryPath: args?.entryPath || 'index.html',
+      routes: args?.routes,
+      waitMs: args?.waitMs,
+    })
+    if (origin && token) {
+      const url = apiOrigin(origin) + TOOL_ENDPOINTS.verify_web_preview
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + token,
+          'X-Shiftwork-Capability-Token': token,
+        },
+        body: JSON.stringify(verification),
+        signal: AbortSignal.timeout(30000),
+      })
+      const text = await res.text()
+      if (!res.ok) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: text || JSON.stringify({ status: res.status }) }],
+        }
+      }
+      return {
+        isError: verification.status !== 'PASSED',
+        content: [{ type: 'text', text: text || '{}' }],
+      }
+    }
+    const sanitized = {
+      ...verification,
+      screenshots: (verification.screenshots || []).map(s => ({
+        route: s.route,
+        viewport: s.viewport,
+        contentType: s.contentType,
+        bytes: Buffer.from(s.base64 || '', 'base64').length,
+      })),
+    }
+    return {
+      isError: verification.status !== 'PASSED',
+      content: [{ type: 'text', text: JSON.stringify(sanitized) }],
+    }
+  }
   const path = TOOL_ENDPOINTS[toolName]
   if (!path) {
     return {

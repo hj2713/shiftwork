@@ -9,6 +9,7 @@ import com.shiftwork.domain.RunTrigger;
 import com.shiftwork.domain.ToolCapabilityFlag;
 import com.shiftwork.domain.ToolKind;
 import com.shiftwork.governance.AgentMemoryService;
+import com.shiftwork.governance.TieredMemoryService;
 import com.shiftwork.task.TaskContextPromptEnricher;
 import com.shiftwork.tool.gmail.GmailToolAdapter;
 import com.shiftwork.tools.GmailReadService;
@@ -35,7 +36,11 @@ public class ChatPromptBuilder {
 	private final GmailReadService gmail;
 	private final GmailToolAdapter gmailToolAdapter;
 	private final AgentMemoryService agentMemories;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private TieredMemoryService tieredMemory;
 	private final ObjectProvider<TaskContextPromptEnricher> taskEnricherProvider;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private com.shiftwork.run.Phase4HarnessService phase4Harness;
 
 	@Autowired
 	public ChatPromptBuilder(ToolGrantService toolGrants, GmailReadService gmail, GmailToolAdapter gmailToolAdapter,
@@ -73,7 +78,13 @@ public class ChatPromptBuilder {
 		ChatThreadSummary thread, List<ChatMessage> history, int hopDepth, RunTrigger trigger, String focusPrompt,
 		Map<UUID, ChatMessage> replyTargets, UUID triggerMessageId) {
 		String compiled = compileInstructions(instructions);
-		if (agentMemories != null) {
+		if (tieredMemory != null) {
+			String tieredBlock = tieredMemory.buildBudgetedMemoryBlock(companyId, agent.id(),
+				TieredMemoryService.CORE_MEMORY_BYTE_BUDGET);
+			if (!tieredBlock.isBlank()) {
+				compiled = compiled.isBlank() ? tieredBlock : compiled + "\n\n" + tieredBlock;
+			}
+		} else if (agentMemories != null) {
 			var memories = agentMemories.runtimeMemories(companyId, agent.id());
 			if (!memories.isEmpty()) {
 				StringBuilder mem = new StringBuilder(compiled);
@@ -86,6 +97,11 @@ public class ChatPromptBuilder {
 		}
 
 		compiled = appendRichPartGuidance(compiled);
+		if (thread.threadKind() == ChatThreadKind.TASK_THREAD) {
+			compiled = compiled + "\n\n## Channel Context: TASK_LOG\nFormat progress as structured milestone updates tied to verifiable deliverables or feature_list.json items.";
+		} else {
+			compiled = compiled + "\n\n## Channel Context: CHAT_CHANNEL\nFormat your reply as a concise, conversational human summary suitable for a chat channel.";
+		}
 
 		List<ToolCallTraceSummary> toolTrace = new ArrayList<>();
 		List<RunLogEntry> initialLogs = new ArrayList<>();
@@ -98,6 +114,20 @@ public class ChatPromptBuilder {
 				String taskHeader = enricher.buildTaskHeaderForThread(companyId, thread.taskId());
 				if (!taskHeader.isBlank()) {
 					prompt.append(taskHeader).append("\n");
+				}
+			}
+			if (phase4Harness != null) {
+				var graph = phase4Harness.traverseReferenceGraph(
+					companyId, com.shiftwork.domain.Phase4HarnessModels.EntityLinkType.TASK,
+					thread.taskId().toString(), 2);
+				if (!graph.links().isEmpty()) {
+					prompt.append("## Related Deliverables (Reference Graph)\n");
+					for (var link : graph.links().stream().limit(12).toList()) {
+						prompt.append("- ").append(link.sourceType()).append(":").append(link.sourceId())
+							.append(" --[").append(link.relation()).append("]--> ")
+							.append(link.targetType()).append(":").append(link.targetId()).append("\n");
+					}
+					prompt.append("\n");
 				}
 			}
 		}

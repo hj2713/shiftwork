@@ -24,11 +24,28 @@ class RunDispatcher {
 	@Autowired
 	RunDispatcher(RunService runs, ServerRunExecutor serverRuns,
 		ObjectProvider<TaskWakeupService> wakeupsProvider,
-		ObjectProvider<TaskClarificationService> clarificationsProvider) {
+		ObjectProvider<TaskClarificationService> clarificationsProvider,
+		ObjectProvider<RunDispatchWakeupBus> wakeupBusProvider) {
 		this.runs = runs;
 		this.serverRuns = serverRuns;
 		this.wakeupsProvider = wakeupsProvider;
 		this.clarificationsProvider = clarificationsProvider;
+		RunDispatchWakeupBus bus = wakeupBusProvider == null ? null : wakeupBusProvider.getIfAvailable();
+		if (bus != null) {
+			bus.registerListener(() -> {
+				try {
+					serverRuns.dispatchAvailable();
+				} catch (RuntimeException exception) {
+					LOG.warn("Immediate server run dispatch failed ({})", exception.getClass().getSimpleName());
+				}
+			});
+		}
+	}
+
+	RunDispatcher(RunService runs, ServerRunExecutor serverRuns,
+		ObjectProvider<TaskWakeupService> wakeupsProvider,
+		ObjectProvider<TaskClarificationService> clarificationsProvider) {
+		this(runs, serverRuns, wakeupsProvider, clarificationsProvider, null);
 	}
 
 	RunDispatcher(RunService runs, ServerRunExecutor serverRuns) {

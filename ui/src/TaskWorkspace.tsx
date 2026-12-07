@@ -7,6 +7,7 @@ import {
   updateTask, wakeTaskNow,
 } from './api'
 import { agentPath, chatPath, companyPath, navigateTo, taskPath } from './router'
+import { RelatedContext } from './Phase4Context'
 import { TaskBlackboard } from './TaskBlackboard'
 import { TaskBoardView, TaskLabelChips, TaskListView } from './TaskBoard'
 import { TaskClarificationCard } from './TaskClarificationCard'
@@ -1249,6 +1250,10 @@ function TaskDetailView({
             </div>
           </header>
 
+          <RelatedContext token={token} companyId={companyId} rootType="TASK" rootId={current.id}
+            live={Boolean(current.activeRunId)} revision={activityTick} products={workProducts}
+            tasks={allTasksRes.state.status === 'ready' && Array.isArray(allTasksRes.state.data) ? allTasksRes.state.data : []} />
+
           {(pendingClarifications.length > 0 || unblock) && (
             <section className="task-waiting-banner work-stack" aria-label="Waiting for clarification">
               <div className="work-heading">
@@ -1634,6 +1639,7 @@ function TaskDetailView({
                 unavailable={workProductsUnavailable}
                 onChanged={() => {
                   workProductsRes.reload()
+                  reviewsRes.reload()
                   task.reload()
                   setActivityTick((t) => t + 1)
                 }}
@@ -1779,7 +1785,12 @@ function TaskDetailView({
           runId={openRun.id}
           initial={openRun.initial}
           onClose={() => { setClosedManualRun(openRun.id); setSelectedRun(undefined) }}
-          onChanged={() => { task.reload(); setActivityTick((t) => t + 1) }}
+          onChanged={() => {
+            task.reload()
+            workProductsRes.reload()
+            reviewsRes.reload()
+            setActivityTick((t) => t + 1)
+          }}
         />
       )}
     </section>

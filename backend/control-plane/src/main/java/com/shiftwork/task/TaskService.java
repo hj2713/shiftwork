@@ -380,6 +380,52 @@ public class TaskService {
 	}
 
 	@Transactional
+	public TaskStatus tryTransitionToDoneAfterMerge(AuthenticatedUser user, UUID company, UUID taskId) {
+		UUID actor = companies.requireOwner(user, company);
+		Detail old = tasks.find(company, taskId, actor, true).orElseThrow(ApiException::notFound);
+		if (old.summary().status() == TaskStatus.DONE || old.summary().status() == TaskStatus.CANCELLED) {
+			return old.summary().status();
+		}
+		var s = old.summary();
+		try {
+			assertNoUnresolvedBlockers(company, taskId);
+			TaskReviewService reviewService = reviewServiceProvider == null ? null : reviewServiceProvider.getIfAvailable();
+			if (reviewService != null && s.reviewPolicy() != null && s.reviewPolicy() != TaskReviewPolicy.NONE) {
+				reviewService.assertReadyForDone(company, old, s.reviewPolicy());
+			}
+		} catch (ApiException ex) {
+			return s.status();
+		}
+		Changes next = new Changes(
+			s.title(),
+			old.description(),
+			TaskStatus.DONE,
+			s.priority(),
+			s.assigneeType(),
+			s.assigneeUserId(),
+			s.assignedAgentId(),
+			old.overrideConnectionId(),
+			old.dueAt(),
+			old.linkedDocIds(),
+			old.acceptanceCriteria(),
+			s.labels().stream().map(TaskLabel::id).toList(),
+			s.version(),
+			null, null, null, null, null,
+			s.parentTaskId(),
+			s.taskTypeId(),
+			s.taskTypeKey(),
+			old.customFields(),
+			s.reviewPolicy(),
+			resolveContractKeysForExisting(company, s)
+		);
+		Detail saved = tasks.update(company, taskId, actor, next, old);
+		audit.record(company, s.assignedAgentId(), null, actor, AuditAction.TASK_UPDATED, "TASK", taskId,
+			"Completed task " + saved.summary().issueKey() + " on Approve & Merge");
+		emitTaskActivityStream(company, taskId, AuditAction.TASK_UPDATED, saved.summary().issueKey());
+		return saved.summary().status();
+	}
+
+	@Transactional
 	public Detail unblockTask(AuthenticatedUser user, UUID company, UUID taskId, TaskStatus targetStatus) {
 		UUID actor = companies.requireOwner(user, company);
 		Detail old = tasks.find(company, taskId, actor, true).orElseThrow(ApiException::notFound);

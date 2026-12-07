@@ -41,6 +41,8 @@ public interface CompanyWorkspaceRepository extends ShiftworkRepository {
 
 	Optional<CompanyWorkspaceRecord> updateSettings(UUID companyId, Integer maxConcurrentRuns, String defaultBranch);
 
+	void updateExternalBinding(UUID companyId, WorkspaceMode mode, String externalRemoteUrl, String externalRepoFullName);
+
 	WorkspaceRunCounts countRunWorkspaceStates(UUID companyId);
 
 	Set<UUID> findActiveRunningRunIds(UUID companyId);

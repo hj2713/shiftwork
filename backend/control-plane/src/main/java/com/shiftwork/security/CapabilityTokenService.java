@@ -77,6 +77,15 @@ public class CapabilityTokenService {
 		int permissionsVersion
 	) {}
 
+	public record PreviewTokenPayload(
+		UUID companyId,
+		UUID runId,
+		UUID userId,
+		String refOrBranch,
+		String entryPath,
+		long expEpochSec
+	) {}
+
 	@Autowired
 	public CapabilityTokenService(
 		@Value("${shiftwork.capability-signing-key:}") String encodedKey,
@@ -242,6 +251,55 @@ public class CapabilityTokenService {
 		return new VerifiedAgentRunAccess(
 			payload.runId(), payload.companyId(), payload.ownerUserId(),
 			payload.agentId(), payload.permissionsVersion());
+	}
+
+	public String mintPreviewToken(
+		UUID companyId,
+		UUID runId,
+		UUID userId,
+		String refOrBranch,
+		String entryPath,
+		long ttlSeconds
+	) {
+		long effectiveTtl = Math.max(30L, Math.min(ttlSeconds, 3600L));
+		long exp = Instant.now().getEpochSecond() + effectiveTtl;
+		PreviewTokenPayload payload = new PreviewTokenPayload(companyId, runId, userId, refOrBranch, entryPath, exp);
+		String encodedPayload = Base64.getUrlEncoder().withoutPadding()
+			.encodeToString(json.writeValueAsString(payload).getBytes(StandardCharsets.UTF_8));
+		String signature = sign("preview:" + encodedPayload);
+		return encodedPayload + "." + signature;
+	}
+
+	public PreviewTokenPayload verifyPreviewToken(UUID expectedRunId, String token) {
+		if (token == null || token.isBlank()) {
+			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_PREVIEW_TOKEN", "Preview token is missing.");
+		}
+		int dot = token.indexOf('.');
+		if (dot <= 0 || dot == token.length() - 1 || token.indexOf('.', dot + 1) >= 0) {
+			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_PREVIEW_TOKEN", "Malformed preview token.");
+		}
+		String encodedPayload = token.substring(0, dot);
+		String providedSig = token.substring(dot + 1);
+		String expectedSig = sign("preview:" + encodedPayload);
+		if (!MessageDigest.isEqual(
+			expectedSig.getBytes(StandardCharsets.UTF_8),
+			providedSig.getBytes(StandardCharsets.UTF_8))) {
+			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_PREVIEW_TOKEN", "Invalid preview token signature.");
+		}
+		PreviewTokenPayload payload;
+		try {
+			byte[] raw = Base64.getUrlDecoder().decode(encodedPayload);
+			payload = json.readValue(new String(raw, StandardCharsets.UTF_8), PreviewTokenPayload.class);
+		} catch (RuntimeException ex) {
+			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_PREVIEW_TOKEN", "Unreadable preview token.");
+		}
+		if (payload.runId() == null || !payload.runId().equals(expectedRunId)) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "PREVIEW_TOKEN_RUN_MISMATCH", "Preview token does not match run.");
+		}
+		if (payload.expEpochSec() <= Instant.now().getEpochSecond()) {
+			throw new ApiException(HttpStatus.UNAUTHORIZED, "PREVIEW_TOKEN_EXPIRED", "Preview session expired; refresh preview.");
+		}
+		return payload;
 	}
 
 	private TokenPayload decodeAndValidateSignature(String token) {

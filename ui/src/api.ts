@@ -1,15 +1,17 @@
+import type { DreamingRun, GitHubIntegration, GitHubPreferences, LearnedSkill, MemoryInput, MemoryRecord, MemoryTier, RunCheckpoint, RunMemoryCitation, SkillInput, WatchdogIntervention } from './phase5Types'
 import type { Company, CompanyWorkspaceInfo, Profile, ProjectType, WorkStyle } from './types'
 import { readEventStream, type ServerEvent } from './eventStream'
 import type {
-  RuntimeEngineDescriptor, RunSpillPage, Agent, AgentCostSummary, AgentInstructionFile, AgentOverviewSummary, AiConnection, ApprovalRequest, AuditEvent, BudgetPolicy, CostWindow, DocumentRevision,
+  RuntimeEngineDescriptor, RunSpillPage, RunVerificationSummary, Agent, AgentCostSummary, AgentInstructionFile, AgentOverviewSummary, AiConnection, ApprovalRequest, AuditEvent, BudgetPolicy, CostWindow, DocumentRevision,
   CompanyDocument, CompanyMember, ConnectionAuthKind, ConnectionCapabilities, ConnectionHealth, DocumentSummary, EffectiveConnectionResolution, LocalChatGptAttempt, LocalRunner,
   LocalSubscriptionAttempt, LocalSubscriptionProvider, PairingCodeResponse, ProviderKind, RunStatus, TaskActivityCategory, TaskActivityPage, TaskAssigneeType,
   TaskBlackboardFilter, TaskBlackboardPage, TaskClarification, TaskContractRevision, TaskDetail, TaskFieldSchema, TaskLabel, TaskMentionWakeupOutcome, TaskMissingField,
   TaskParticipant, TaskParticipantActorType, TaskParticipantRole, TaskPendingReviewer, TaskQueryFilters, TaskRadarCounts, TaskRelation, TaskRelationType,
   TaskReviewDecision, TaskReviewOutcome, TaskReviewPolicy, TaskRun, TaskStatus, TaskSummary, TaskTriageSuggestion, TaskType, TaskWakeupStatus, TaskWorkProduct,
-  TaskWorkProductProvider, TaskWorkProductStatus, TaskWorkProductType,
+  TaskWorkProductProvider, TaskWorkProductStatus, TaskWorkProductType, WorkProductDiff, RunPreviewSession, ApproveAndMergeResult,
   AgentToolGrant, AgentTraceSpan, CancelChatRunsResponse, ChatMessage, ChatStreamEvent, ChatThreadDetail, ChatThreadKind, ChatThreadSummary, ChatTriggeredRun, RunLogEntry,
   AgentMemoryEntry, AgentSecretSummary, CompanyPauseState, InstructionRevision, TaskPriority, ToolConnectionSummary,
+  FeatureMilestoneProgress, ReferenceGraph, RouterDecision, SpeculativeSession, SteeringCommand, ThreadSubscription,
 } from './types'
 
 export class ApiError extends Error {
@@ -887,6 +889,27 @@ export function fetchTaskWorkProducts(token: string, companyId: string, taskId: 
     token, 'Could not load deliverables and code links', signal)
 }
 
+export function fetchWorkProductDiff(token: string, companyId: string, taskId: string, productId: string, signal?: AbortSignal) {
+  return read<WorkProductDiff>(`${companyApi(companyId, 'tasks', taskId)}/work-products/${encodeURIComponent(productId)}/diff`,
+    token, 'Could not load branch changes', signal)
+}
+
+export function approveAndMerge(
+  token: string, companyId: string, taskId: string,
+  input: { workProductId: string; expectedHeadCommitSha: string; expectedContractVersion: number },
+) {
+  return write<ApproveAndMergeResult>(`${companyApi(companyId, 'tasks', taskId)}/approve-and-merge`,
+    token, 'Could not approve and merge', 'POST', { ...input, markTaskDone: false })
+}
+
+export function requestDeliverableChanges(
+  token: string, companyId: string, taskId: string,
+  input: { workProductId: string; runId: string; note: string },
+) {
+  return write<TaskReviewDecision>(`${companyApi(companyId, 'tasks', taskId)}/request-changes`,
+    token, 'Could not request changes', 'POST', input)
+}
+
 export type TaskWorkProductInput = {
   productType: TaskWorkProductType
   provider?: TaskWorkProductProvider
@@ -956,6 +979,49 @@ export function fetchRun(token: string, companyId: string, runId: string, signal
   return read<TaskRun>(companyApi(companyId, 'runs', runId), token, 'Could not load run', signal)
 }
 
+export function fetchRunVerification(token: string, companyId: string, runId: string, signal?: AbortSignal) {
+  return read<RunVerificationSummary>(`${companyApi(companyId, 'runs', runId)}/verification`, token,
+    'Could not load verification evidence', signal)
+}
+
+export function createRunPreviewSession(token: string, companyId: string, runId: string, signal?: AbortSignal) {
+  return requestJson<RunPreviewSession>(`${companyApi(companyId, 'runs', runId)}/preview-session`, token, {
+    method: 'POST', signal, redirect: 'error', fallbackError: 'Could not open the live preview',
+  })
+}
+
+export async function fetchVerificationScreenshot(
+  token: string, companyId: string, runId: string, artifactId: string, signal?: AbortSignal,
+) {
+  const path = `${companyApi(companyId, 'runs', runId)}/verification/artifacts/${encodeURIComponent(artifactId)}`
+  const response = await request(path, token, { signal, redirect: 'error', fallbackError: 'Could not load screenshot' })
+  const maxBytes = 8 * 1024 * 1024
+  const contentType = response.headers.get('content-type')
+  if (contentType !== 'image/png' || Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel()
+    throw new ApiError(0, 'Invalid verification screenshot.')
+  }
+  const reader = response.body?.getReader()
+  if (!reader) throw new ApiError(0, 'Verification screenshot is unavailable.')
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maxBytes) {
+        await reader.cancel()
+        throw new ApiError(0, 'Verification screenshot exceeds the display limit.')
+      }
+      chunks.push(new Uint8Array(value))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return new Blob(chunks, { type: contentType })
+}
+
 export function fetchRuntimeEngines(token: string, companyId: string, signal?: AbortSignal) {
   return read<RuntimeEngineDescriptor[]>(`${companyApi(companyId, 'runtime')}/engines`, token, 'Could not load runtime engines', signal)
 }
@@ -996,6 +1062,35 @@ export function pruneCompanyWorkspace(token: string, companyId: string) {
 
 export function cancelRun(token: string, companyId: string, runId: string) {
   return write<TaskRun>(`${companyApi(companyId, 'runs', runId)}/cancel`, token, 'Could not cancel run', 'POST', {})
+}
+
+export function fetchRouterDecisions(token: string, companyId: string, signal?: AbortSignal) {
+  return read<RouterDecision[]>(`${companyApi(companyId, 'router/decisions')}?limit=200`, token, 'Could not load routing decisions', signal)
+}
+
+export function fetchReferenceGraph(token: string, companyId: string, rootType: 'TASK' | 'THREAD', rootId: string, signal?: AbortSignal) {
+  return read<ReferenceGraph>(companyApi(companyId, 'reference-graph') + queryString({ rootType, rootId }),
+    token, 'Could not load related context', signal)
+}
+
+export function fetchThreadSubscriptions(token: string, companyId: string, scope: 'tasks' | 'threads', id: string, signal?: AbortSignal) {
+  return read<ThreadSubscription[]>(`${companyApi(companyId, scope, id)}/subscriptions`, token, 'Could not load thread subscriptions', signal)
+}
+
+export function fetchRunMilestones(token: string, companyId: string, runId: string, signal?: AbortSignal) {
+  return read<FeatureMilestoneProgress>(`${companyApi(companyId, 'runs', runId)}/milestones`, token, 'Could not load milestones', signal)
+}
+
+export function fetchRunSpeculation(token: string, companyId: string, runId: string, signal?: AbortSignal) {
+  return read<SpeculativeSession[]>(`${companyApi(companyId, 'runs', runId)}/speculative`, token, 'Could not load approval preparation', signal)
+}
+
+export function steerRun(token: string, companyId: string, runId: string, guidance: string) {
+  return write<SteeringCommand>(`${companyApi(companyId, 'runs', runId)}/steer`, token, 'Could not send guidance', 'POST', { guidance })
+}
+
+export function stopRun(token: string, companyId: string, runId: string) {
+  return write<TaskRun>(`${companyApi(companyId, 'runs', runId)}/stop`, token, 'Could not stop run', 'POST', { preserveWorktree: true })
 }
 
 export function generateManualHandoff(token: string, companyId: string, taskId: string) {
@@ -1107,4 +1202,73 @@ export async function fetchAgentActivityCsv(token: string, companyId: string, ag
     throw new ApiError(response.status, 'Activity export did not return CSV.')
   }
   return response.blob()
+}
+
+export function fetchCompanyMemory(token: string, companyId: string, tier: MemoryTier, includeArchived: boolean, signal?: AbortSignal) {
+  return read<MemoryRecord[]>(companyApi(companyId, 'memory/records') + queryString({ tier, includeArchived }), token, 'Could not load company memory', signal)
+}
+
+export function saveCompanyMemory(token: string, companyId: string, input: MemoryInput) {
+  return write<MemoryRecord>(companyApi(companyId, 'memory/records'), token, 'Could not save memory', 'PUT', input)
+}
+
+export function pinCompanyMemory(token: string, companyId: string, id: string, pinned: boolean) {
+  return write<MemoryRecord>(companyApi(companyId, 'memory/records', id) + '/pin', token, 'Could not update pin', 'PATCH', { pinned })
+}
+
+export function deleteCompanyMemory(token: string, companyId: string, id: string) {
+  return write<void>(companyApi(companyId, 'memory/records', id), token, 'Could not delete memory', 'DELETE')
+}
+
+export function fetchLearnedSkills(token: string, companyId: string, signal?: AbortSignal) {
+  return read<LearnedSkill[]>(companyApi(companyId, 'memory/skills'), token, 'Could not load learned playbooks', signal)
+}
+
+export function saveLearnedSkill(token: string, companyId: string, input: SkillInput) {
+  return write<LearnedSkill>(companyApi(companyId, 'memory/skills'), token, 'Could not save playbook', 'PUT', input)
+}
+
+export function updateLearnedSkillStatus(token: string, companyId: string, id: string, status: LearnedSkill['status']) {
+  return write<LearnedSkill>(companyApi(companyId, 'memory/skills', id) + '/status', token, 'Could not update playbook status', 'PATCH', { status })
+}
+
+export function deleteLearnedSkill(token: string, companyId: string, id: string) {
+  return write<void>(companyApi(companyId, 'memory/skills', id), token, 'Could not delete playbook', 'DELETE')
+}
+
+export function fetchRunMemoryCitations(token: string, companyId: string, runId: string, signal?: AbortSignal) {
+  return read<RunMemoryCitation[]>(companyApi(companyId, 'memory/runs', runId) + '/citations', token, 'Could not load memory citations', signal)
+}
+
+export function fetchDreamingRuns(token: string, companyId: string, signal?: AbortSignal) {
+  return read<DreamingRun[]>(companyApi(companyId, 'memory/dreaming'), token, 'Could not load Dreaming history', signal)
+}
+
+export function fetchRunWatchdog(token: string, companyId: string, runId: string, signal?: AbortSignal) {
+  return read<WatchdogIntervention[]>(companyApi(companyId, 'runs', runId) + '/watchdog', token, 'Could not load Watchdog history', signal)
+}
+
+export function fetchRunCheckpoints(token: string, companyId: string, runId: string, signal?: AbortSignal) {
+  return read<RunCheckpoint[]>(companyApi(companyId, 'runs', runId) + '/checkpoints', token, 'Could not load checkpoints', signal)
+}
+
+export function fetchGitHubIntegration(token: string, companyId: string, signal?: AbortSignal) {
+  return read<GitHubIntegration>(companyApi(companyId, 'integrations/github'), token, 'Could not load the GitHub App connection', signal)
+}
+
+export function connectGitHubIntegration(token: string, companyId: string, input: GitHubPreferences & { installationId: number }) {
+  return write<GitHubPreferences>(companyApi(companyId, 'integrations/github/connect'), token, 'Could not connect GitHub', 'POST', input)
+}
+
+export function updateGitHubPreferences(token: string, companyId: string, input: GitHubPreferences) {
+  return write<GitHubPreferences>(companyApi(companyId, 'integrations/github'), token, 'Could not save GitHub preferences', 'PATCH', input)
+}
+
+export function disconnectGitHubIntegration(token: string, companyId: string) {
+  return write<void>(companyApi(companyId, 'integrations/github'), token, 'Could not disconnect GitHub', 'DELETE')
+}
+
+export function fetchCloudEligibility(token: string, companyId: string, authKind: ConnectionAuthKind, signal?: AbortSignal) {
+  return read<{ authKind: ConnectionAuthKind; cloudSandboxAllowed: boolean }>(
+    companyApi(companyId, 'sandboxes/eligibility') + queryString({ authKind }), token, 'Could not check cloud eligibility', signal)
 }

@@ -25,7 +25,6 @@ export const ACP_ENGINE_SPECS = {
     provider: 'OPENAI',
     candidates: [
       { bin: 'codex-acp', args: [] },
-      { bin: 'codex', args: ['--acp'] },
     ],
   },
   'claude-agent-acp': {

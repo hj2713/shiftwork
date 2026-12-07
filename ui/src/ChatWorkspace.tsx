@@ -4,65 +4,171 @@ import {
   useAui, useAuiState, useExternalStoreRuntime, type ThreadMessageLike,
 } from '@assistant-ui/react'
 import {
-  ApiError, cancelChatRuns, cancelRun, createChatThread, fetchAgents, fetchChatMessageReplies, fetchChatThread, fetchChatThreads, sendChatMessage, turnMessageIntoTask,
+  ApiError, cancelChatRuns, cancelRun, createChatThread, fetchAgents, fetchChatMessageReplies, fetchChatThread, fetchChatThreads, fetchRouterDecisions, fetchTask, sendChatMessage, turnMessageIntoTask, updateChatThread,
 } from './api'
 import { useChatThread, type LiveChatRun } from './chatData'
-import { ChatAgentAvatar, ChatToolSummary, ChatTraces } from './ChatTraces'
+import { ChatAgentAvatar, ChatToolSummary, ChatTraces, ExecutionLogContent } from './ChatTraces'
 import { ChatMarkdown } from './ChatMarkdown'
 import { renderAgentMentions } from './ChatAgentMention'
 import { ChatVisualContent, ChatVisualDataUI, isSupportedChatPart } from './ChatVisualContent'
-import { chatPath, navigateTo, taskPath } from './router'
-import type { Agent, AgentTraceSpan, ChatContentPart, ChatMessage, ChatParticipantAgent, ChatThreadDetail, ChatThreadSummary } from './types'
+import { LivePreview } from './DeliverableReview'
+import { RelatedContext, RouterAcknowledgment, ThreadSubscriptionPill } from './Phase4Context'
+import { usePhase4Snapshot } from './phase4Data'
+import { chatPath, companyPath, navigateTo, taskPath } from './router'
+import type { Agent, AgentTraceSpan, ChatContentPart, ChatMessage, ChatParticipantAgent, ChatThreadDetail, ChatThreadSummary, RouterDecision } from './types'
 import { ActionError, Dialog, labelFor, LoadError, useAction, WorkspaceLink } from './WorkspaceControls'
 import { errorMessage, useResource } from './workspaceData'
 
 type ChatScope = { token: string; companyId: string }
+type ChatTheme = 'dark' | 'light'
 
-export function ChatWorkspace({ token, companyId, threadId, messageId }: ChatScope & { threadId?: string; messageId?: string }) {
+const CHAT_THEME_KEY = 'shiftwork:chat-theme'
+
+function readChatTheme(): ChatTheme {
+  try {
+    return window.localStorage.getItem(CHAT_THEME_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+export function ChatWorkspace({ token, companyId, companyName, threadId, messageId, onExitChat }: ChatScope & {
+  companyName?: string
+  threadId?: string
+  messageId?: string
+  onExitChat?: () => void
+}) {
   const list = useResource(useCallback((signal) => fetchChatThreads(token, companyId, {}, signal), [token, companyId]))
   const [created, setCreated] = useState<ChatThreadDetail[]>([])
+  const [renamed, setRenamed] = useState<Record<string, string>>({})
   const [latest, setLatest] = useState<Record<string, ChatMessage>>({})
   const [creating, setCreating] = useState(false)
   const [shownThreadsFor, setShownThreadsFor] = useState<string>()
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [theme, setTheme] = useState<ChatTheme>(readChatTheme)
   const onLatest = useCallback((message: ChatMessage) => setLatest((current) => current[message.threadId]?.seq >= message.seq
     ? current : { ...current, [message.threadId]: message }), [])
   const threadsPanelId = useId()
   const showThreads = !threadId || shownThreadsFor === threadId
   const stored = list.state.status === 'ready' ? list.state.data : []
   const threads = [...created, ...stored.filter((thread) => !created.some((item) => item.id === thread.id))]
+    .map((thread) => renamed[thread.id] ? { ...thread, title: renamed[thread.id] } : thread)
   threads.sort((a, b) => (latest[b.id]?.createdAt ?? b.updatedAt).localeCompare(latest[a.id]?.createdAt ?? a.updatedAt))
+  const normalizedQuery = searchQuery.trim().toLowerCase()
+  const filteredThreads = normalizedQuery
+    ? threads.filter((thread) => {
+      const preview = (latest[thread.id]?.bodyText ?? thread.lastMessagePreview ?? '').toLowerCase()
+      return thread.title.toLowerCase().includes(normalizedQuery) || preview.includes(normalizedQuery)
+    })
+    : threads
 
-  return <section className="work-page company-chat">
-    <h1>Chat</h1>
+  function toggleTheme() {
+    setTheme((current) => {
+      const next: ChatTheme = current === 'dark' ? 'light' : 'dark'
+      try { window.localStorage.setItem(CHAT_THEME_KEY, next) } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  return <section className="chat-app" data-chat-theme={theme} data-sidebar-open={sidebarOpen} aria-label="Chat workspace">
     {threadId && <div className="chat-mobile-switch" role="group" aria-label="Chat view">
-      <button className="action-button" type="button" aria-pressed={showThreads} aria-controls={threadsPanelId}
+      <button className="chat-icon-btn" type="button" aria-pressed={showThreads} aria-controls={threadsPanelId}
         onClick={() => setShownThreadsFor(threadId)}>Threads</button>
-      <button className="action-button" type="button" aria-pressed={!showThreads}
+      <button className="chat-icon-btn" type="button" aria-pressed={!showThreads}
         onClick={() => setShownThreadsFor(undefined)}>Conversation</button>
+      <button className="chat-icon-btn chat-mobile-theme" type="button" onClick={toggleTheme}
+        aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+        {theme === 'dark' ? 'Light' : 'Dark'}
+      </button>
     </div>}
     <div className="chat-shell" data-show-threads={showThreads}>
       <nav className="chat-thread-list" aria-label="Chat threads" id={threadsPanelId}>
-        <div className="chat-list-header">
-          <h2>Threads</h2>
-          <button className="action-button" type="button" onClick={() => setCreating(true)}>New channel</button>
+        <div className="chat-sidebar-top">
+          {onExitChat ? (
+            <button type="button" className="chat-back-btn" onClick={onExitChat}>
+              <span aria-hidden="true">←</span>
+              <span>{companyName ? companyName : 'Workspace'}</span>
+            </button>
+          ) : (
+            <WorkspaceLink className="chat-back-btn" href={companyPath(companyId)}>
+              <span aria-hidden="true">←</span>
+              <span>{companyName ? companyName : 'Workspace'}</span>
+            </WorkspaceLink>
+          )}
+          <button type="button" className="chat-icon-btn chat-sidebar-collapse" onClick={() => setSidebarOpen(false)}
+            aria-label="Collapse threads sidebar" title="Hide threads">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M7.5 3.5v13" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+          </button>
         </div>
-        {list.state.status === 'loading' && <p className="work-meta" role="status">Loading threads…</p>}
-        {list.state.status === 'error' && <LoadError error={list.state.error} onRetry={list.reload} />}
-        {(list.state.status === 'ready' || threads.length > 0) && <>
-          <ThreadGroup title="Multi-agent channels" threads={threads.filter((item) => item.threadKind === 'COMPANY_CHANNEL')}
-            companyId={companyId} activeId={threadId} latest={latest} onSelect={() => setShownThreadsFor(undefined)} />
-          <ThreadGroup title="Agent DMs" threads={threads.filter((item) => item.threadKind === 'AGENT_DM')}
-            companyId={companyId} activeId={threadId} latest={latest} onSelect={() => setShownThreadsFor(undefined)} />
-          {threads.some((item) => item.threadKind === 'TASK_THREAD') && <ThreadGroup title="Task conversations"
-            threads={threads.filter((item) => item.threadKind === 'TASK_THREAD')}
-            companyId={companyId} activeId={threadId} latest={latest} onSelect={() => setShownThreadsFor(undefined)} />}
-        </>}
+
+        <div className="chat-sidebar-controls">
+          <button className="chat-new-thread-btn" type="button" onClick={() => setCreating(true)}>
+            <span aria-hidden="true">+</span>
+            <span>New channel</span>
+          </button>
+          <div className="chat-search-box">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+              <circle cx="8.75" cy="8.75" r="5.25" stroke="currentColor" strokeWidth="1.5" />
+              <path d="m12.75 12.75 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <input
+              type="search"
+              className="chat-search-input"
+              aria-label="Search threads"
+              placeholder="Search threads"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="chat-sidebar-scroll">
+          {list.state.status === 'loading' && <p className="work-meta chat-sidebar-status" role="status">Loading threads…</p>}
+          {list.state.status === 'error' && <LoadError error={list.state.error} onRetry={list.reload} />}
+          {(list.state.status === 'ready' || threads.length > 0) && <>
+            <ThreadGroup title="Multi-agent channels" threads={filteredThreads.filter((item) => item.threadKind === 'COMPANY_CHANNEL')}
+              companyId={companyId} activeId={threadId} latest={latest} onSelect={() => setShownThreadsFor(undefined)} />
+            <ThreadGroup title="Agent DMs" threads={filteredThreads.filter((item) => item.threadKind === 'AGENT_DM')}
+              companyId={companyId} activeId={threadId} latest={latest} onSelect={() => setShownThreadsFor(undefined)} />
+            {filteredThreads.some((item) => item.threadKind === 'TASK_THREAD') && <ThreadGroup title="Task conversations"
+              threads={filteredThreads.filter((item) => item.threadKind === 'TASK_THREAD')}
+              companyId={companyId} activeId={threadId} latest={latest} onSelect={() => setShownThreadsFor(undefined)} />}
+          </>}
+        </div>
+
+        <div className="chat-sidebar-footer">
+          <button type="button" className="chat-theme-toggle" onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            <span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
+            <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+        </div>
       </nav>
       <div className="chat-selected">
         {threadId ? <CompanyConversation key={threadId} token={token} companyId={companyId} threadId={threadId} messageId={messageId}
+          sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)}
+          theme={theme} onToggleTheme={toggleTheme} onExitChat={onExitChat}
+          onRenamed={(id, nextTitle) => setRenamed((current) => ({ ...current, [id]: nextTitle }))}
           onLatest={onLatest} />
-          : <div className="chat-empty"><h2>Open a conversation</h2>
-            <p>Choose a thread, create a channel, or open an agent’s Chat to start a DM.</p>
+          : <div className="chat-empty chat-empty--welcome">
+            {!sidebarOpen && <button type="button" className="chat-icon-btn chat-reopen-sidebar" onClick={() => setSidebarOpen(true)}
+              aria-label="Open threads sidebar">Show threads</button>}
+            <div className="chat-welcome-inner">
+              <h2>How can your agents help today?</h2>
+              <p>Choose a thread from the sidebar, create a multi-agent channel, or open an agent’s Chat to start a DM.</p>
+              <div className="chat-welcome-actions">
+                <button className="chat-suggestion-chip" type="button" onClick={() => setCreating(true)}>+ Create a channel</button>
+                {threads.slice(0, 3).map((item) => (
+                  <WorkspaceLink key={item.id} className="chat-suggestion-chip" href={chatPath(companyId, item.id)}>
+                    {item.title}
+                  </WorkspaceLink>
+                ))}
+              </div>
+            </div>
           </div>}
       </div>
     </div>
@@ -129,13 +235,17 @@ function NewChannelDialog({ token, companyId, onClose, onCreated }: ChatScope & 
   </Dialog>
 }
 
-function CompanyConversation({ token, companyId, threadId, messageId, onLatest }: ChatScope & {
-  threadId: string; messageId?: string; onLatest: (message: ChatMessage) => void
+function CompanyConversation({ token, companyId, threadId, messageId, sidebarOpen, onToggleSidebar, theme, onToggleTheme, onExitChat, onRenamed, onLatest }: ChatScope & {
+  threadId: string; messageId?: string; sidebarOpen?: boolean; onToggleSidebar?: () => void
+  theme?: ChatTheme; onToggleTheme?: () => void; onExitChat?: () => void
+  onRenamed?: (threadId: string, title: string) => void; onLatest: (message: ChatMessage) => void
 }) {
   const resource = useResource(useCallback((signal) => fetchChatThread(token, companyId, threadId, signal), [token, companyId, threadId]))
   if (resource.state.status === 'loading') return <p className="chat-empty" role="status">Opening conversation…</p>
   if (resource.state.status === 'error') return <LoadError error={resource.state.error} onRetry={resource.reload} />
-  return <ChatConversation token={token} companyId={companyId} thread={resource.state.data} messageId={messageId} onLatest={onLatest} />
+  return <ChatConversation token={token} companyId={companyId} thread={resource.state.data} messageId={messageId}
+    sidebarOpen={sidebarOpen} onToggleSidebar={onToggleSidebar} theme={theme} onToggleTheme={onToggleTheme}
+    onExitChat={onExitChat} onRenamed={onRenamed} onLatest={onLatest} />
 }
 
 export function AgentDirectChat({ token, companyId, agent }: ChatScope & { agent: Agent }) {
@@ -145,7 +255,7 @@ export function AgentDirectChat({ token, companyId, agent }: ChatScope & { agent
   [token, companyId, agentId]))
   if (resource.state.status === 'loading') return <p role="status">Opening conversation…</p>
   if (resource.state.status === 'error') return <LoadError error={resource.state.error} onRetry={resource.reload} />
-  return <div className="chat-shell chat-shell--direct">
+  return <div className="chat-shell chat-shell--direct" data-chat-theme="light">
     <ChatConversation key={resource.state.data.id} token={token} companyId={companyId} thread={resource.state.data} />
   </div>
 }
@@ -214,12 +324,24 @@ function convertMessage(row: ChatRow): ThreadMessageLike {
   }
 }
 
-function ChatConversation({ token, companyId, thread, messageId, onLatest }: ChatScope & {
-  thread: ChatThreadDetail; messageId?: string; onLatest?: (message: ChatMessage) => void
+type InspectorTab = 'traces' | 'thread' | 'logs'
+
+function ChatConversation({ token, companyId, thread, messageId, sidebarOpen, onToggleSidebar, theme, onToggleTheme, onExitChat, onRenamed, onLatest }: ChatScope & {
+  thread: ChatThreadDetail; messageId?: string; sidebarOpen?: boolean; onToggleSidebar?: () => void
+  theme?: ChatTheme; onToggleTheme?: () => void; onExitChat?: () => void
+  onRenamed?: (threadId: string, title: string) => void; onLatest?: (message: ChatMessage) => void
 }) {
   const data = useChatThread(token, companyId, thread.id)
-  const [traceView, setTraceView] = useState<'auto' | 'traces' | 'conversation'>('auto')
-  const traceId = useId()
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab | null>('traces')
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false)
+  const [selectedLogSpan, setSelectedLogSpan] = useState<AgentTraceSpan>()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [threadTitle, setThreadTitle] = useState(thread.title)
+  const [renameDraft, setRenameDraft] = useState(thread.title)
+  const [renameBusy, setRenameBusy] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const inspectorId = useId()
   const [sendError, setSendError] = useState('')
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -239,10 +361,46 @@ function ChatConversation({ token, companyId, thread, messageId, onLatest }: Cha
   const choices = thread.threadKind === 'COMPANY_CHANNEL' ? activeAgents : []
   const paused = thread.threadKind === 'AGENT_DM' && !activeAgents.some((agent) => agent.id === thread.primaryAgentId)
   const latest = data.messages.at(-1)
+  const [routingRevision, setRoutingRevision] = useState(0)
+  const loadDecisions = useCallback((signal: AbortSignal) => fetchRouterDecisions(token, companyId, signal), [token, companyId])
+  const decisions = usePhase4Snapshot(loadDecisions, undefined, routingRevision)
+  const decisionsByMessage = new Map<string, RouterDecision[]>()
+  if (Array.isArray(decisions)) {
+    for (const decision of decisions) {
+      if (decision.threadId !== thread.id || !decision.messageId || decision.action === 'IGNORE') continue
+      const items = decisionsByMessage.get(decision.messageId) ?? []
+      items.push(decision)
+      decisionsByMessage.set(decision.messageId, items)
+    }
+  }
+  const loadTask = useCallback((signal: AbortSignal) => thread.taskId
+    ? fetchTask(token, companyId, thread.taskId, signal) : Promise.resolve(null), [token, companyId, thread.taskId])
+  const relatedTask = usePhase4Snapshot(loadTask)
   const activeRuns = data.liveRuns.filter((run) => ['QUEUED', 'QUEUED_NO_CONNECTION', 'AWAITING_LOCAL_RUNNER', 'AWAITING_MANUAL', 'RUNNING', 'AWAITING_APPROVAL'].includes(run.status))
   const running = activeRuns.some((run) => run.status === 'RUNNING')
   const queued = activeRuns.filter((run) => run.status !== 'RUNNING' && !run.cancelRequested)
   const canStopRunning = activeRuns.some((run) => run.status === 'RUNNING' && !run.cancelRequested)
+
+  useEffect(() => {
+    setThreadTitle(thread.title)
+    setRenameDraft(thread.title)
+  }, [thread.id, thread.title])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    function onPointerDown(event: PointerEvent) {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false)
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [menuOpen])
 
   async function stopRuns(run?: LiveChatRun) {
     if (stopInProgress.current || (!run && !canStopRunning && !queued.length)) return
@@ -290,7 +448,10 @@ function ChatConversation({ token, companyId, thread, messageId, onLatest }: Cha
       root = byId.get(root.replyToMessageId)!
       seen.add(root.id)
     }
-    if (root.id !== target.id) setThreadRoot(root)
+    if (root.id !== target.id) {
+      setThreadRoot(root)
+      setInspectorTab('thread')
+    }
   }, [data.historyReady, data.messages, messageId])
   useEffect(() => {
     if (!threadRoot) return
@@ -330,6 +491,7 @@ function ChatConversation({ token, companyId, thread, messageId, onLatest }: Cha
       data.addMessage(result.userMessage)
       data.addTriggeredRuns(result.triggeredRuns)
       data.refreshTraces()
+      setRoutingRevision((value) => value + 1)
     } catch (error) {
       setSendError(errorMessage(error))
       throw error
@@ -354,21 +516,127 @@ function ChatConversation({ token, companyId, thread, messageId, onLatest }: Cha
     },
   })
 
-  return <section className="chat-detail" data-trace-view={traceView} data-reply-view={threadRoot ? 'open' : 'closed'}>
+  async function handleRenameSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    const nextTitle = renameDraft.trim()
+    if (!nextTitle || renameBusy || nextTitle === threadTitle) {
+      setRenaming(false)
+      return
+    }
+    setRenameBusy(true)
+    try {
+      const updated = await updateChatThread(token, companyId, thread.id, { title: nextTitle })
+      setThreadTitle(updated.title)
+      onRenamed?.(thread.id, updated.title)
+      setRenaming(false)
+    } catch {
+      setRenaming(false)
+    } finally {
+      setRenameBusy(false)
+    }
+  }
+
+  const activeInspector = inspectorTab !== null
+  const inspectorVisibleDesktop = activeInspector
+  const inspectorVisibleMobile = mobileInspectorOpen && activeInspector
+
+  return <section className="chat-detail"
+    data-inspector-open={inspectorVisibleDesktop ? 'true' : 'false'}
+    data-mobile-inspector={inspectorVisibleMobile ? 'true' : 'false'}>
     <header className="chat-conversation-header">
-      <div>
-        <h2>{thread.title}</h2>
-        {agents.length > 0 && <p className="work-meta">{thread.threadKind === 'AGENT_DM'
-          ? 'Direct message' : agents.map((agent) => agent.name).join(' · ')}</p>}
+      <div className="chat-header-left">
+        {sidebarOpen === false && onToggleSidebar && (
+          <button type="button" className="chat-icon-btn" onClick={onToggleSidebar} aria-label="Show threads sidebar" title="Show threads">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M7.5 3.5v13" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+          </button>
+        )}
+        <div className="chat-header-title-group">
+          {renaming ? (
+            <form className="chat-rename-form" onSubmit={(event) => void handleRenameSubmit(event)}>
+              <input
+                className="chat-rename-input"
+                aria-label="Thread title"
+                value={renameDraft}
+                maxLength={160}
+                autoFocus
+                onChange={(event) => setRenameDraft(event.target.value)}
+                onKeyDown={(event) => { if (event.key === 'Escape') { setRenaming(false); setRenameDraft(threadTitle) } }}
+              />
+              <button type="submit" className="chat-icon-btn" disabled={renameBusy}>Save</button>
+              <button type="button" className="chat-icon-btn" onClick={() => { setRenaming(false); setRenameDraft(threadTitle) }}>Cancel</button>
+            </form>
+          ) : (
+            <>
+              <h2>{threadTitle}</h2>
+              {agents.length > 0 && <p className="work-meta">{thread.threadKind === 'AGENT_DM'
+                ? 'Direct message' : agents.map((agent) => agent.name).join(' · ')}</p>}
+            </>
+          )}
+        </div>
       </div>
-      <button className="action-button chat-desktop-trace" type="button" aria-controls={traceId} aria-expanded={traceView !== 'conversation' && !threadRoot}
-        onClick={() => { setThreadRoot(undefined); setTraceView(traceView === 'conversation' ? 'traces' : 'conversation') }}>
-        {traceView === 'conversation' ? 'Show traces' : 'Hide traces'}
-      </button>
-      <button className="action-button chat-mobile-trace" type="button" aria-controls={traceId} aria-expanded={traceView === 'traces' && !threadRoot}
-        onClick={() => { setThreadRoot(undefined); setTraceView(traceView === 'traces' ? 'conversation' : 'traces') }}>
-        {traceView === 'traces' ? 'Back to messages' : 'Agent traces'}
-      </button>
+
+      <div className="chat-header-actions">
+        <button className="chat-icon-btn chat-desktop-trace" type="button" aria-controls={inspectorId} aria-expanded={inspectorVisibleDesktop}
+          onClick={() => setInspectorTab((current) => current ? null : 'traces')}>
+          {inspectorVisibleDesktop ? 'Hide inspector' : 'Show inspector'}
+        </button>
+        <button className="chat-icon-btn chat-mobile-trace" type="button" aria-controls={inspectorId} aria-expanded={inspectorVisibleMobile}
+          onClick={() => {
+            if (mobileInspectorOpen) setMobileInspectorOpen(false)
+            else { setInspectorTab((current) => current ?? 'traces'); setMobileInspectorOpen(true) }
+          }}>
+          {inspectorVisibleMobile ? 'Back to messages' : 'Agent traces'}
+        </button>
+
+        <div className="chat-menu-anchor" ref={menuRef}>
+          <button type="button" className="chat-icon-btn" aria-label="Thread options" aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}>
+            ···
+          </button>
+          {menuOpen && (
+            <div className="chat-popover-menu" role="menu" aria-label="Thread options">
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setRenameDraft(threadTitle); setRenaming(true) }}>
+                <span>Rename thread</span>
+              </button>
+              {onToggleSidebar && (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onToggleSidebar() }}>
+                  <span>{sidebarOpen ? 'Hide threads' : 'Show threads'}</span>
+                </button>
+              )}
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setInspectorTab('traces'); setMobileInspectorOpen(true) }}>
+                <span>Agent traces</span>
+              </button>
+              {onToggleTheme && (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onToggleTheme() }}>
+                  <span>{theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}</span>
+                </button>
+              )}
+              <div className="chat-menu-divider" />
+              <div className="chat-menu-shortcuts">
+                <span>Send message</span><kbd>⌘/Ctrl ↵</kbd>
+                <span>Mention agent</span><kbd>⌘/Ctrl M</kbd>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {onExitChat && (
+          <button type="button" className="chat-icon-btn chat-exit-btn" onClick={onExitChat} aria-label="Exit full screen chat" title="Back to workspace">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+              <path d="M12.5 4.5H15.5V7.5M7.5 15.5H4.5V12.5M15.5 4.5L11 9M4.5 15.5L9 11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
+      </div>
+      <div className="phase4-chat-context">
+        <RelatedContext token={token} companyId={companyId} rootType="THREAD" rootId={thread.id}
+          live={activeRuns.length > 0} revision={routingRevision} tasks={relatedTask ? [relatedTask] : []} />
+        {thread.threadKind === 'TASK_THREAD' && <ThreadSubscriptionPill token={token} companyId={companyId}
+          scope="threads" id={thread.id} agents={agents} live={sending || activeRuns.length > 0} revision={routingRevision} />}
+      </div>
     </header>
     <div className="chat-conversation">
       <AssistantRuntimeProvider runtime={runtime}>
@@ -376,23 +644,26 @@ function ChatConversation({ token, companyId, thread, messageId, onLatest }: Cha
         <ThreadPrimitive.Root className="chat-runtime">
           <ThreadPrimitive.Viewport className="chat-messages" role="region" aria-label="Conversation messages" tabIndex={0}
             autoScroll={!messageId} scrollToBottomOnInitialize={!messageId} scrollToBottomOnThreadSwitch={!messageId}>
-            {!data.historyReady && !data.historyError && <p role="status" className="work-meta">Loading messages…</p>}
+            {!data.historyReady && !data.historyError && <p role="status" className="work-meta chat-status-note">Loading messages…</p>}
             {data.historyError != null && <LoadError error={data.historyError} onRetry={data.retry} />}
-            {data.historyReady && rows.length === 0 && <div className="chat-empty chat-empty--conversation">
-              <h3>{thread.threadKind === 'COMPANY_CHANNEL' ? 'Start a conversation with your agents' : `Start a conversation with ${agents[0]?.name ?? 'your agent'}`}</h3>
-              <p>{thread.threadKind === 'COMPANY_CHANNEL'
-                ? 'Mention one or more agents in your message to ask them to respond. Their work and handoffs will appear here.'
-                : 'Ask a question, share context, or request work. Replies and execution activity will appear here.'}</p>
-            </div>}
+            {data.historyReady && rows.length === 0 && (
+              <ChatEmptyPrompts thread={thread} agents={agents} choices={choices} />
+            )}
             <ThreadPrimitive.Messages>{({ message }) => {
               const row = rowsById.get(message.id)
               if (row && 'message' in row && row.message.replyToMessageId && loadedMessageIds.has(row.message.replyToMessageId)) return null
               return row && <ChatBubble row={row} agents={agents} messages={data.messages} traces={data.traces ?? []}
-                companyId={companyId} threadId={thread.id} highlighted={message.id === messageId}
+                decisions={decisionsByMessage.get(message.id)} relatedTask={relatedTask ?? undefined}
+                token={token} companyId={companyId} threadId={thread.id} highlighted={message.id === messageId}
                 threadOpen={!!threadRoot && 'message' in row && row.message.id === threadRoot.id}
                 stopping={stopping} onStop={(run) => void stopRuns(run)}
-                onReply={setReplyTo} onOpenThread={(item) => { setThreadRoot(item); setTraceView('conversation') }} onTrace={(runId) => {
-                  setTraceView('traces')
+                onReply={setReplyTo} onOpenThread={(item) => {
+                  setThreadRoot(item)
+                  setInspectorTab('thread')
+                  setMobileInspectorOpen(true)
+                }} onTrace={(runId) => {
+                  setInspectorTab('traces')
+                  setMobileInspectorOpen(true)
                   setTraceTarget((current) => ({ runId, visit: (current?.visit ?? 0) + 1 }))
                 }} onCreateTask={(item) => {
                 taskAction.setMessage('')
@@ -411,25 +682,86 @@ function ChatConversation({ token, companyId, thread, messageId, onLatest }: Cha
           {failure && <div className="chat-connection chat-run-failure work-warning" role="status">
             <span>{failure.agentName} · {labelFor(failure.status)}{failure.failureMessage ? ` · ${failure.failureMessage}` : ''}</span>
             <button className="action-button" type="button" onClick={() => {
-              setTraceView('traces')
+              setInspectorTab('traces')
+              setMobileInspectorOpen(true)
               setTraceTarget((current) => ({ runId: failure.runId, visit: (current?.visit ?? 0) + 1 }))
             }}>View trace</button>
           </div>}
-          <ChatComposer agents={choices} companyId={companyId} threadId={thread.id} replyTo={replyTo}
+          <ChatComposer agents={choices} companyId={companyId} threadId={thread.id} replyTo={replyTo} running={running}
             queuedCount={queued.length} canStopRunning={canStopRunning} stopping={stopping} onStopQueued={() => void stopRuns()}
             onCancelReply={() => setReplyTo(undefined)} sending={sending} error={sendError} />
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
     </div>
-    {threadRoot && <ChatReplyPane key={threadRoot.id} root={threadRoot} messages={data.messages} agents={agents} mentionableAgents={choices}
-      highlightedMessageId={messageId} loading={replyLoading} loadError={replyLoadError}
-      sending={sending} onSend={postMessage} onClose={() => setThreadRoot(undefined)} />}
-    <aside className="trace-drawer" id={traceId} aria-label="Agent traces">
-      <h2>Agent traces</h2>
-      {data.traceError != null && <LoadError error={data.traceError} onRetry={data.refreshTraces} />}
-      {!data.traces && data.traceError == null && <p className="work-meta" role="status">Loading agent traces…</p>}
-      {data.traces && <ChatTraces token={token} companyId={companyId} spans={data.traces} agents={agents} traceTarget={traceTarget} />}
-    </aside>
+    {activeInspector && (
+      <aside className="chat-inspector" id={inspectorId} aria-label="Chat inspector">
+        <div className="chat-inspector-tabs" role="tablist" aria-label="Inspector views">
+          <button type="button" role="tab" aria-selected={inspectorTab === 'traces'}
+            className="chat-inspector-tab" onClick={() => setInspectorTab('traces')}>
+            Traces {data.traces && data.traces.length > 0 ? <span className="chat-tab-badge">{data.traces.length}</span> : null}
+          </button>
+          <button type="button" role="tab" aria-selected={inspectorTab === 'thread'}
+            className="chat-inspector-tab" onClick={() => setInspectorTab('thread')}>
+            Thread {threadRoot ? <span className="chat-tab-dot" aria-hidden="true" /> : null}
+          </button>
+          <button type="button" role="tab" aria-selected={inspectorTab === 'logs'}
+            className="chat-inspector-tab" onClick={() => setInspectorTab('logs')}>
+            Logs {selectedLogSpan ? <span className="chat-tab-dot" aria-hidden="true" /> : null}
+          </button>
+          <button type="button" className="chat-icon-btn chat-inspector-close" aria-label="Close inspector"
+            onClick={() => { setInspectorTab(null); setMobileInspectorOpen(false) }}>
+            ×
+          </button>
+        </div>
+
+        <div className="chat-inspector-body">
+          {inspectorTab === 'traces' && (
+            <div className="trace-drawer" role="complementary" aria-label="Agent traces">
+              {data.traceError != null && <LoadError error={data.traceError} onRetry={data.refreshTraces} />}
+              {!data.traces && data.traceError == null && <p className="work-meta" role="status">Loading agent traces…</p>}
+              {data.traces && <ChatTraces token={token} companyId={companyId} spans={data.traces} agents={agents}
+                traceTarget={traceTarget} onOpenLog={(span) => {
+                  setSelectedLogSpan(span)
+                  setInspectorTab('logs')
+                  setMobileInspectorOpen(true)
+                }} />}
+            </div>
+          )}
+          {inspectorTab === 'thread' && (
+            threadRoot ? (
+              <ChatReplyPane key={threadRoot.id} root={threadRoot} messages={data.messages} agents={agents} mentionableAgents={choices}
+                companyId={companyId} decisionsByMessage={decisionsByMessage} relatedTask={relatedTask ?? undefined}
+                highlightedMessageId={messageId} loading={replyLoading} loadError={replyLoadError}
+                sending={sending} onSend={postMessage} onClose={() => { setThreadRoot(undefined); setInspectorTab('traces') }} />
+            ) : (
+              <div className="chat-inspector-empty">
+                <p>Select <strong>Reply</strong> or <strong>Open thread</strong> on any message to view nested replies here.</p>
+              </div>
+            )
+          )}
+          {inspectorTab === 'logs' && (
+            selectedLogSpan ? (
+              <div className="chat-log-panel" role="region" aria-label={`Execution log · ${selectedLogSpan.agentName}`}>
+                <div className="chat-log-header">
+                  <div>
+                    <h3>{selectedLogSpan.agentName}</h3>
+                    <span className="work-meta">{labelFor(selectedLogSpan.status)}</span>
+                  </div>
+                  <button type="button" className="chat-icon-btn" onClick={() => setInspectorTab('traces')}>
+                    ← Traces
+                  </button>
+                </div>
+                <ExecutionLogContent token={token} companyId={companyId} span={selectedLogSpan} />
+              </div>
+            ) : (
+              <div className="chat-inspector-empty">
+                <p>Click <strong>View execution log</strong> on any trace span to inspect its output here.</p>
+              </div>
+            )
+          )}
+        </div>
+      </aside>
+    )}
     {taskMessage && <Dialog title="Turn into task" onClose={() => { if (!taskAction.busy) setTaskMessage(undefined) }}>
       <form className="work-form" onSubmit={(event) => {
         event.preventDefault()
@@ -457,15 +789,53 @@ function ChatConversation({ token, companyId, thread, messageId, onLatest }: Cha
   </section>
 }
 
-function ChatBubble({ row, agents, messages, traces, companyId, threadId, highlighted, threadOpen, stopping, onStop, onCreateTask, onReply, onOpenThread, onTrace }: {
+function ChatEmptyPrompts({ thread, agents, choices }: {
+  thread: ChatThreadDetail; agents: ChatParticipantAgent[]; choices: ChatParticipantAgent[]
+}) {
+  const aui = useAui()
+  const leadSlug = choices[0]?.slug
+  const prefix = thread.threadKind === 'COMPANY_CHANNEL' && leadSlug ? `@${leadSlug} ` : ''
+  const prompts = thread.threadKind === 'COMPANY_CHANNEL'
+    ? [
+      { label: 'Plan next steps', text: `${prefix}Outline the next 3 concrete steps for this channel.` },
+      { label: 'Summarize status', text: `${prefix}Summarize current progress and any blockers.` },
+      { label: 'Delegate & review', text: `${prefix}Review our open work and suggest who should own what.` },
+    ]
+    : [
+      { label: 'What are you working on?', text: 'What are you currently working on and what needs my input?' },
+      { label: 'Draft a quick plan', text: 'Draft a step-by-step plan for our next priority.' },
+      { label: 'Summarize recent activity', text: 'Summarize your recent runs and key findings.' },
+    ]
+
+  return (
+    <div className="chat-empty chat-empty--conversation">
+      <h3>{thread.threadKind === 'COMPANY_CHANNEL' ? 'How can your team help?' : `Start a conversation with ${agents[0]?.name ?? 'your agent'}`}</h3>
+      <p>{thread.threadKind === 'COMPANY_CHANNEL'
+        ? 'Mention one or more agents with @ to route work. Their responses and handoffs will appear here.'
+        : 'Ask a question, share context, or request work. Replies and execution traces will appear in real time.'}</p>
+      <div className="chat-suggestion-grid">
+        {prompts.map((item) => (
+          <button key={item.label} type="button" className="chat-suggestion-chip"
+            onClick={() => aui.composer().setText(item.text)}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ChatBubble({ row, agents, messages, traces, token, companyId, threadId, highlighted, threadOpen, decisions, relatedTask, stopping, onStop, onCreateTask, onReply, onOpenThread, onTrace }: {
   row: ChatRow; agents: ChatParticipantAgent[]; messages: ChatMessage[]; traces: AgentTraceSpan[]
-  companyId: string; threadId: string; highlighted: boolean; threadOpen: boolean
+  token: string; companyId: string; threadId: string; highlighted: boolean; threadOpen: boolean
+  decisions?: RouterDecision[]; relatedTask?: { id: string; issueKey: string }
   stopping: boolean; onStop: (run: LiveChatRun) => void
   onCreateTask: (message: ChatMessage) => void; onReply: (message: ChatMessage) => void
   onOpenThread: (message: ChatMessage) => void; onTrace: (runId: string) => void
 }) {
   const messageRef = useRef<HTMLDivElement>(null)
   const [linkCopied, setLinkCopied] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   useEffect(() => {
     if (!highlighted) return
     messageRef.current?.focus({ preventScroll: true })
@@ -508,6 +878,7 @@ function ChatBubble({ row, agents, messages, traces, companyId, threadId, highli
           ? { Text: ({ text }) => <span className="chat-plain-text">{renderAgentMentions(text, agents)}</span> }
           : { Text: ChatMarkdown }
       } /></div>}
+    {decisions?.length ? <RouterAcknowledgment companyId={companyId} decisions={decisions} agents={agents} task={relatedTask} /> : null}
     {live?.tools.map((tool, index) => <ChatToolSummary key={index} tool={tool} />)}
     {live && Object.values(live.parts).some((part) => part.state === 'FAILED') &&
       <p className="work-warning" role="status">A structured update could not be shown.</p>}
@@ -551,12 +922,25 @@ function ChatBubble({ row, agents, messages, traces, companyId, threadId, highli
       {message.linkedTaskId
         ? <WorkspaceLink className="chat-message-action action-button" href={taskPath(companyId, message.linkedTaskId)}>Open linked task</WorkspaceLink>
         : <button className="chat-message-action action-button" type="button" onClick={() => onCreateTask(message)}>Turn into task</button>}
+      {message.senderKind === 'AGENT' && message.runId && (
+        <button className="chat-message-action action-button" type="button" aria-expanded={previewOpen}
+          onClick={() => setPreviewOpen((open) => !open)}>
+          {previewOpen ? 'Hide preview' : 'Preview'}
+        </button>
+      )}
     </div>}
+    {previewOpen && message?.runId && (
+      <div className="chat-message-preview">
+        <LivePreview token={token} companyId={companyId} runId={message.runId} />
+      </div>
+    )}
   </MessagePrimitive.Root>
 }
 
-function ChatReplyPane({ root, messages, agents, mentionableAgents, highlightedMessageId, loading, loadError, sending, onSend, onClose }: {
+function ChatReplyPane({ root, messages, agents, mentionableAgents, companyId, decisionsByMessage, relatedTask, highlightedMessageId, loading, loadError, sending, onSend, onClose }: {
   root: ChatMessage; messages: ChatMessage[]; agents: ChatParticipantAgent[]; mentionableAgents: ChatParticipantAgent[]
+  companyId: string; decisionsByMessage: Map<string, RouterDecision[]>
+  relatedTask?: { id: string; issueKey: string }
   highlightedMessageId?: string; loading: boolean; loadError: string; sending: boolean
   onSend: (body: string, replyToMessageId: string) => Promise<void>; onClose: () => void
 }) {
@@ -608,6 +992,8 @@ function ChatReplyPane({ root, messages, agents, mentionableAgents, highlightedM
           <span className="chat-thread-identity"><strong>{message.senderDisplayName}</strong>
             <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</time></span></div>
         {renderMessageContent(message, agents)}
+        {decisionsByMessage.has(message.id) && <RouterAcknowledgment companyId={companyId}
+          decisions={decisionsByMessage.get(message.id)!} agents={agents} task={relatedTask} />}
         <div className="work-actions">
           <button className="action-button" type="button" onClick={() => chooseReply(message)}>Reply</button>
         </div>
@@ -648,13 +1034,14 @@ function ChatReplyPane({ root, messages, agents, mentionableAgents, highlightedM
   </aside>
 }
 
-function ChatComposer({ agents, companyId, threadId, replyTo, queuedCount, canStopRunning, stopping, onStopQueued, onCancelReply, sending, error }: {
+function ChatComposer({ agents, companyId, threadId, replyTo, running, queuedCount, canStopRunning, stopping, onStopQueued, onCancelReply, sending, error }: {
   agents: ChatParticipantAgent[]; companyId: string; threadId: string; replyTo?: ChatMessage
   queuedCount: number; canStopRunning: boolean; stopping: boolean; onStopQueued: () => void
-  onCancelReply: () => void; sending: boolean; error: string
+  onCancelReply: () => void; sending: boolean; error: string; running: boolean
 }) {
   const aui = useAui()
   const text = useAuiState((state) => state.composer.text)
+  const canSend = useAuiState((state) => state.composer.canSend)
   const input = useRef<HTMLTextAreaElement>(null)
   const pickerId = useId()
   const mentionCaret = useRef<number | null>(null)
@@ -715,13 +1102,17 @@ function ChatComposer({ agents, companyId, threadId, replyTo, queuedCount, canSt
     setCaret(insertion.length)
   }
 
-  return <ComposerPrimitive.Root className="chat-composer work-form">
+  return <div className="chat-composer-shell"><ComposerPrimitive.Root className="chat-composer work-form" onSubmit={(event) => {
+    if (!running) return
+    event.preventDefault()
+    if (canSend) aui.composer.send()
+  }}>
     <ActionError message={error} />
     {replyTo && <div className="chat-composer-reply">
       <div><span className="work-meta">Replying to {replyTo.senderDisplayName}</span><p>{replyTo.bodyText}</p></div>
       <button className="action-button" type="button" onClick={onCancelReply} aria-label="Cancel reply">Remove</button>
     </div>}
-    <ComposerPrimitive.Input ref={input} aria-label="Message" placeholder="Write a message" rows={2} maxRows={5} maxLength={32000}
+    <ComposerPrimitive.Input ref={input} aria-label="Message" placeholder="Write a message" rows={2} maxRows={6} maxLength={32000}
       aria-controls={showPicker ? pickerId : undefined} aria-expanded={showPicker}
       aria-activedescendant={showPicker && candidates.length ? `${pickerId}-${activeOption}` : undefined}
       cancelOnEscape={false} addAttachmentOnPaste={false}
@@ -737,7 +1128,8 @@ function ChatComposer({ agents, companyId, threadId, replyTo, queuedCount, canSt
         } else if (event.key === 'Escape') {
           if (showPicker) { event.preventDefault(); setPicker(false); setCaret(0) }
           else if (replyTo) { event.preventDefault(); onCancelReply() }
-        } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        } else if (event.key === 'Enter' && !event.nativeEvent.isComposing &&
+          (event.metaKey || event.ctrlKey || (running && !event.shiftKey))) {
           event.preventDefault()
           input.current?.form?.requestSubmit()
         } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'm' && agents.length) {
@@ -778,19 +1170,24 @@ function ChatComposer({ agents, companyId, threadId, replyTo, queuedCount, canSt
       <span className="work-meta">To</span>{recipients.map((agent) => <span className="chat-recipient" key={agent.id}>{agent.name}</span>)}
     </div>}
     <div className="chat-composer-actions">
-      <span className="chat-composer-hint work-meta">⌘/Ctrl + Enter to send</span>
-      {queuedCount > 0 && <span className="work-meta" role="status">{queuedCount} queued {queuedCount === 1 ? 'run' : 'runs'}</span>}
-      {canStopRunning && <ComposerPrimitive.Cancel className="action-button chat-stop-runs" disabled={stopping}>
-        {stopping ? 'Stopping…' : 'Stop running agents'}
-      </ComposerPrimitive.Cancel>}
-      {!canStopRunning && queuedCount > 0 && <button className="action-button chat-stop-runs" type="button" disabled={stopping}
-        onClick={onStopQueued}>Cancel queued runs</button>}
-      {agents.length > 0 && <button type="button" className="action-button" aria-expanded={showPicker}
-        onClick={() => {
-          if (showPicker) { setPicker(false); setCaret(0) }
-          else setPicker(true)
-        }}>Mention agent</button>}
-      <ComposerPrimitive.Send className="primary-button">{sending ? 'Sending…' : 'Send'}</ComposerPrimitive.Send>
+      <div className="chat-composer-left">
+        {agents.length > 0 && <button type="button" className="chat-composer-mention-btn" aria-label="Mention agent" aria-expanded={showPicker}
+          onClick={() => {
+            if (showPicker) { setPicker(false); setCaret(0) }
+            else setPicker(true)
+          }}><span aria-hidden="true">+ </span>Mention agent</button>}
+        <span className="chat-composer-hint work-meta">⌘/Ctrl + Enter to send</span>
+      </div>
+      <div className="chat-composer-right">
+        {queuedCount > 0 && <span className="work-meta" role="status">{queuedCount} queued {queuedCount === 1 ? 'run' : 'runs'}</span>}
+        {canStopRunning && <ComposerPrimitive.Cancel className="action-button chat-stop-runs" disabled={stopping}>
+          {stopping ? 'Stopping…' : 'Stop running agents'}
+        </ComposerPrimitive.Cancel>}
+        {!canStopRunning && queuedCount > 0 && <button className="action-button chat-stop-runs" type="button" disabled={stopping}
+          onClick={onStopQueued}>Cancel queued runs</button>}
+        {running ? <button type="submit" className="chat-send-btn" disabled={!canSend || sending}>{sending ? 'Sending…' : 'Send'}</button>
+          : <ComposerPrimitive.Send className="chat-send-btn">{sending ? 'Sending…' : 'Send'}</ComposerPrimitive.Send>}
+      </div>
     </div>
-  </ComposerPrimitive.Root>
+  </ComposerPrimitive.Root></div>
 }

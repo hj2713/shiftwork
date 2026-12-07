@@ -151,6 +151,7 @@ export async function runAcpSession(run, signal, {
   commandOverride,
   mcpScriptPath = MCP_SERVER_PATH,
   onEvent = () => {},
+  registerSteer,
   approvalPollMs = 1500,
 } = {}) {
   const resolved = resolveAcpCommand(run, { env, commandOverride })
@@ -324,6 +325,7 @@ export async function runAcpSession(run, signal, {
             cachedInputTokens: u.cachedInputTokens ?? u.cached_input_tokens ?? usage.cachedInputTokens,
             outputTokens: u.outputTokens ?? u.output_tokens ?? usage.outputTokens,
           }
+          emit('usage_update', usage)
         }
       },
       async serverRequest(msg) {
@@ -425,6 +427,20 @@ export async function runAcpSession(run, signal, {
         }).catch(() => {})
       }
 
+      if (typeof registerSteer === 'function') {
+        registerSteer(async cmd => {
+          if (!activeSessionId) return
+          if (cmd?.kind === 'STOP') {
+            rpc.notify('session/cancel', { sessionId: activeSessionId })
+          } else if (cmd?.message) {
+            rpc.notify('session/prompt', {
+              sessionId: activeSessionId,
+              prompt: [{ type: 'text', text: `[LIVE USER GUIDANCE]\n${cmd.message}` }],
+            })
+          }
+        })
+      }
+
       const promptBlocks = []
       if (run.compiledInstructions?.trim()) {
         promptBlocks.push({ type: 'text', text: run.compiledInstructions })
@@ -456,6 +472,7 @@ export async function runAcpSession(run, signal, {
       emit('status', { status: 'RUNNING', runtimePhase: 'COMPLETED', engineId: resolved.engineId, summary: 'Completed' })
       return { outputText: finalText, usage, streamed: true }
     } finally {
+      registerSteer?.(null)
       signal.removeEventListener('abort', onAbort)
       await updateChain.catch(() => {})
       rpc.close()

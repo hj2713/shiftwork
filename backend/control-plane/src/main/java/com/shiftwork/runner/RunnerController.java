@@ -60,6 +60,7 @@ class RunnerController {
 
 	@PostMapping("/api/runner/heartbeat")
 	RunnerService.Heartbeat heartbeat(@AuthenticationPrincipal Principal runner, @Valid @RequestBody Beat input) {
-		return runners.heartbeat(runner, input.cliVersion(), input.detectedProviders(), input.supportedAuthKinds());
+		return runners.heartbeat(runner, input.cliVersion(), input.detectedProviders(), input.supportedAuthKinds(),
+			input.activeRunIds());
 	}
 }

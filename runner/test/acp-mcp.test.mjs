@@ -39,6 +39,11 @@ test('shiftwork-mcp stdio JSON-RPC exposes tools and proxies capability-authenti
     'shiftwork_publish_artifact',
     'shiftwork_spill_read',
     'gmail_search_recent',
+    'verify_web_preview',
+    'shiftwork_sync_milestones',
+    'shiftwork_memory_recall',
+    'shiftwork_memory_write',
+    'shiftwork_skill_save',
   ])
 
   const callRes = await handler({
@@ -77,7 +82,7 @@ test('shiftwork-mcp CLI process handles initialize and tools/list over real stdi
     assert.equal(code, 0)
     const lines = stdout.trim().split('\n').map(l => JSON.parse(l))
     assert.equal(lines.length, 2)
-    assert.equal(lines[1].result.tools.length, 6)
+    assert.equal(lines[1].result.tools.length, 11)
   } finally {
     child.kill()
   }

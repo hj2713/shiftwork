@@ -19,6 +19,7 @@ import com.shiftwork.security.OutputRedactor;
 import com.shiftwork.tools.ToolGrantService;
 import jakarta.annotation.PreDestroy;
 import java.nio.file.Files;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -75,6 +76,8 @@ public class ServerRunExecutor implements RunLifecycleListener {
 	private final AcpHostAdapter acpHostAdapter;
 	private final RunSpillService runSpillService;
 	private final ToolGrantService toolGrantService;
+	private final RunVerificationService verificationService;
+	private final IndependentEvaluatorService evaluatorService;
 	private final boolean serverAcpEnabled;
 	private final String publicApiUrl;
 	private final String mcpCommand;
@@ -88,7 +91,7 @@ public class ServerRunExecutor implements RunLifecycleListener {
 		OpenAiSiwcOAuthService oauth, ChatGptAuthProperties authProperties, AdapterRegistry adapterRegistry,
 		ServiceErrorNormalizer errorNormalizer, OutputRedactor redactor, JsonMapper json) {
 		this(runs, connections, localCli, oauth, authProperties, adapterRegistry, errorNormalizer, redactor, json,
-			null, null, null, false, "http://127.0.0.1:8080", "node", "../runner/src/shiftwork-mcp.mjs",
+			null, null, null, null, null, false, "http://127.0.0.1:8080", "node", "../runner/src/shiftwork-mcp.mjs",
 			"https://api.openai.com/v1/responses");
 	}
 
@@ -99,6 +102,8 @@ public class ServerRunExecutor implements RunLifecycleListener {
 		ObjectProvider<AcpHostAdapter> acpHostAdapterProvider,
 		ObjectProvider<RunSpillService> runSpillServiceProvider,
 		ObjectProvider<ToolGrantService> toolGrantServiceProvider,
+		ObjectProvider<RunVerificationService> verificationServiceProvider,
+		ObjectProvider<IndependentEvaluatorService> evaluatorServiceProvider,
 		@Value("${shiftwork.acp.server-enabled:true}") boolean serverAcpEnabled,
 		@Value("${shiftwork.public-api-url:http://127.0.0.1:8080}") String publicApiUrl,
 		@Value("${shiftwork.acp.mcp-command:node}") String mcpCommand,
@@ -116,6 +121,8 @@ public class ServerRunExecutor implements RunLifecycleListener {
 		this.acpHostAdapter = acpHostAdapterProvider == null ? null : acpHostAdapterProvider.getIfAvailable();
 		this.runSpillService = runSpillServiceProvider == null ? null : runSpillServiceProvider.getIfAvailable();
 		this.toolGrantService = toolGrantServiceProvider == null ? null : toolGrantServiceProvider.getIfAvailable();
+		this.verificationService = verificationServiceProvider == null ? null : verificationServiceProvider.getIfAvailable();
+		this.evaluatorService = evaluatorServiceProvider == null ? null : evaluatorServiceProvider.getIfAvailable();
 		this.serverAcpEnabled = serverAcpEnabled;
 		this.publicApiUrl = publicApiUrl;
 		this.mcpCommand = mcpCommand;
@@ -236,8 +243,7 @@ public class ServerRunExecutor implements RunLifecycleListener {
 		}
 		var payload = claim.payload();
 		String engineId = runs.resolveEngineIdForAgent(claim.companyId(), payload.agentId(), payload.provider(), payload.acp());
-		if (shouldUseAcpForServerRun(payload, engineId, payload.authKind(), true)
-			&& acpHostAdapter.hasExplicitCommandOverride()) {
+		if (shouldUseAcpForServerRun(payload, engineId, payload.authKind(), true)) {
 			var cred = new ProviderConnectionResolver.ResolvedCredential(
 				claim.connectionId(), ProviderConnectionResolver.ResolutionTier.RESPONSIBLE_USER_DEFAULT,
 				payload.provider(), payload.authKind(), ConnectionScope.USER_PERSONAL,
@@ -336,9 +342,9 @@ public class ServerRunExecutor implements RunLifecycleListener {
 		ConnectionAuthKind authKind, boolean localDevCli) {
 		if (acpHostAdapter == null) return false;
 		if (acpHostAdapter.hasExplicitCommandOverride()) {
-			return payload.taskId() != null || authKind == ConnectionAuthKind.SERVER_API_KEY;
+			return true;
 		}
-		if (!serverAcpEnabled || payload.taskId() == null) return false;
+		if (!serverAcpEnabled) return false;
 		if (localDevCli && localCli.getClass() != LocalCliCredentialStore.class) {
 			return false;
 		}
@@ -456,7 +462,50 @@ public class ServerRunExecutor implements RunLifecycleListener {
 			};
 			try {
 				if (adapter == acpHostAdapter) {
+					if (verificationService != null && payload.taskId() != null) {
+						try {
+							verificationService.ensureFrozenContractForRun(claim.companyId(), claim.runId());
+						} catch (RuntimeException ignored) {}
+					}
 					result = acpHostAdapter.execute(request, cred, sink, buildAcpHooks(claim, payload, engineId));
+					if (result.terminalStatus() == RunStatus.SUCCEEDED
+						&& evaluatorService != null && evaluatorService.isEnabled()
+						&& workspaceRef != null && hasWebDeliverable(workspaceRef)) {
+						String builderSessionId = runs.findRuntimeRun(claim.companyId(), claim.runId())
+							.map(TaskRun::acpSessionId).orElse(null);
+						var evalOutcome = evaluatorService.evaluateWithBoundedRetries(
+							claim.companyId(),
+							claim.runId(),
+							payload.agentId(),
+							payload.taskId(),
+							payload.taskKey(),
+							payload.title(),
+							payload.model(),
+							engineId,
+							cred,
+							workspaceRef,
+							nonSecretContext,
+							builderSessionId,
+							result,
+							sink,
+							() -> runs.isCancelRequested(claim.companyId(), claim.runId()),
+							(failedRound, evalRound) -> {
+								String revisionPrompt = payload.promptBody()
+									+ "\n\n[Independent Evaluator Round " + failedRound + " FAILED]\n"
+									+ "Summary: " + evalRound.summary() + "\n"
+									+ "Findings: " + json.writeValueAsString(evalRound.findings()) + "\n"
+									+ "Fix every listed defect cleanly and re-run verify_web_preview.";
+								var revRequest = new AgentRuntimeAdapter.RunRequest(
+									request.runId(), request.companyId(), request.agentId(), request.taskId(),
+									request.taskKey(), request.title(), request.compiledInstructions(),
+									revisionPrompt, request.model(), request.thinkingEffort(),
+									request.webSearchEnabled(), request.timeoutSec(), request.graceSec(),
+									false, request.allowedTools(), request.nonSecretContext());
+								return acpHostAdapter.execute(revRequest, cred, sink, buildAcpHooks(claim, payload, engineId));
+							}
+						);
+						result = evalOutcome.latestBuilderResult();
+					}
 				} else {
 					result = adapter.execute(request, cred, sink);
 				}
@@ -555,6 +604,16 @@ public class ServerRunExecutor implements RunLifecycleListener {
 		} catch (RuntimeException ex) {
 			return null;
 		}
+	}
+
+	private static boolean hasWebDeliverable(WorkspaceRef workspaceRef) {
+		if (workspaceRef == null || workspaceRef.rootPath() == null || workspaceRef.rootPath().isBlank()) {
+			return false;
+		}
+		Path root = Path.of(workspaceRef.rootPath());
+		return Files.isRegularFile(root.resolve("index.html"))
+			|| Files.isRegularFile(root.resolve("dist/index.html"))
+			|| Files.isRegularFile(root.resolve("public/index.html"));
 	}
 
 	private String resolveMcpScriptPath() {

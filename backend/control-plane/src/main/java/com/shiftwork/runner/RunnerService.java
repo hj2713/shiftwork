@@ -23,6 +23,8 @@ class RunnerService implements RunnerAuthenticator {
 	private final CurrentUserService users;
 	private final CompanyService companies;
 	private final RunnerTokenService tokens;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private com.shiftwork.run.Phase4HarnessService phase4Harness;
 
 	RunnerService(RunnerRepository runners, CurrentUserService users, CompanyService companies, RunnerTokenService tokens) {
 		this.runners = runners;
@@ -37,7 +39,12 @@ class RunnerService implements RunnerAuthenticator {
 	record Paired(UUID runnerId, String runnerToken, Instant expiresAt) {
 		@Override public String toString() { return "Paired[runnerId=" + runnerId + "]"; }
 	}
-	record Heartbeat(String status, Instant serverTime, List<UUID> cancelRunIds) {}
+	record Heartbeat(String status, Instant serverTime, List<UUID> cancelRunIds,
+		List<com.shiftwork.domain.Phase4HarnessModels.SteeringCommand> steeringCommands) {
+		Heartbeat(String status, Instant serverTime, List<UUID> cancelRunIds) {
+			this(status, serverTime, cancelRunIds, List.of());
+		}
+	}
 
 	PairingCode issue(AuthenticatedUser user, String label, UUID companyId) {
 		UUID owner = companyId == null ? users.resolveOrCreateUserId(user) : companies.requireOwner(user, companyId);
@@ -79,8 +86,17 @@ class RunnerService implements RunnerAuthenticator {
 	}
 
 	Heartbeat heartbeat(Principal runner, String version, List<ProviderKind> providers, List<ConnectionAuthKind> kinds) {
+		return heartbeat(runner, version, providers, kinds, List.of());
+	}
+
+	Heartbeat heartbeat(Principal runner, String version, List<ProviderKind> providers, List<ConnectionAuthKind> kinds,
+		List<UUID> activeRunIds) {
 		var cancels = runners.heartbeat(runner.runnerId(), version, providers, kinds).orElseThrow(RunnerService::unauthorized);
-		return new Heartbeat("ONLINE", Instant.now(), cancels);
+		List<com.shiftwork.domain.Phase4HarnessModels.SteeringCommand> steering =
+			phase4Harness == null || activeRunIds == null || activeRunIds.isEmpty()
+				? List.of()
+				: phase4Harness.listPendingSteeringForRuns(activeRunIds);
+		return new Heartbeat("ONLINE", Instant.now(), cancels, steering);
 	}
 
 	void revoke(AuthenticatedUser user, UUID id) {

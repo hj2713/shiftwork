@@ -106,9 +106,6 @@ public class AdapterConfiguration {
 
 	@Bean
 	ExecutionWorkspaceManager executionWorkspaceManager(ShiftworkProperties properties) {
-		String configured = properties == null || properties.storageDir() == null || properties.storageDir().isBlank()
-			? "./data/storage"
-			: properties.storageDir().strip();
-		return new GitExecutionWorkspaceManager(Path.of(configured));
+		return new GitExecutionWorkspaceManager(ShiftworkProperties.resolveStorageRoot(properties));
 	}
 }

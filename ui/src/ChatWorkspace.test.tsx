@@ -60,6 +60,49 @@ function streamingResponse() {
   }
 }
 
+it('sends during a running worker and displays the persisted routing decision on the correct message', async () => {
+  const stream = streamingResponse()
+  const initial = makeMessage({ id: 'original', bodyText: 'What is the current status?' })
+  const directReply = makeMessage({ id: 'router-reply', seq: 2, senderKind: 'SYSTEM', senderDisplayName: 'Shiftwork',
+    senderUserId: null, replyToMessageId: initial.id, bodyText: 'Router status: 2 active participants.' })
+  const followUp = makeMessage({ id: 'followup', seq: 3, bodyText: 'Check the release notes.' })
+  let posted = false
+  const request = vi.mocked(fetch).mockImplementation(async (input, options) => {
+    const path = new URL(String(input), 'http://localhost').pathname
+    if (path.endsWith('/chat/threads/channel')) return Response.json(channel)
+    if (path.endsWith('/stream')) return stream.response
+    if (path.endsWith('/traces')) return Response.json([makeSpan({ agentId: scout.id, status: 'RUNNING', finishedAt: null })])
+    if (path.endsWith('/messages') && options?.method === 'POST') {
+      posted = true
+      return Response.json({ userMessage: followUp, triggeredRuns: [] })
+    }
+    if (path.endsWith('/messages')) return Response.json([initial])
+    if (path.endsWith('/router/decisions')) return Response.json([
+      { id: 'direct', threadId: channel.id, messageId: initial.id, action: 'ANSWER_DIRECTLY' },
+      ...(posted ? [{ id: 'delegate', threadId: channel.id, messageId: followUp.id,
+        action: 'DISPATCH_WORKER_RUN', taskId: 'task', targetAgentId: writer.id, triggeredRunId: 'worker-run' }] : []),
+      { id: 'wrong-thread', threadId: 'other', messageId: initial.id, action: 'ANSWER_DIRECTLY' },
+    ])
+    return Response.json([])
+  })
+  const user = userEvent.setup()
+  render(<ChatWorkspace token="fixture" companyId={company.id} threadId={channel.id} />)
+
+  expect(await screen.findByText('Handled directly')).toBeVisible()
+  await act(async () => stream.emit('chat.message', { message: directReply }, directReply.seq))
+  expect(await screen.findByText(directReply.bodyText)).toBeVisible()
+  await act(async () => stream.emit('chat.run.started', { runId: 'root-run', agentId: scout.id, agentName: scout.name,
+    parentRunId: null, traceId: 'trace', hopDepth: 0, status: 'RUNNING', timestamp: fixtureDate, cancelRequested: false }))
+  expect(await screen.findByRole('button', { name: 'Stop running agents' })).toBeEnabled()
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), followUp.bodyText)
+  await user.click(screen.getByRole('button', { name: /^Send$/ }))
+  expect(await screen.findByText(/Delegated to Writer/)).toBeVisible()
+  expect(screen.getByRole('link', { name: 'linked task' })).toHaveAttribute('href', '/companies/company/tasks/task')
+  expect(request).toHaveBeenCalledWith(`${base}/chat/threads/channel/messages`, expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ body: followUp.bodyText }),
+  }))
+})
+
 it('opens the original chat message from a saved task and focuses it on a direct reload', async () => {
   const user = userEvent.setup()
   const source = makeMessage({ id: 'source', bodyText: 'Original request.', linkedTaskId: 'task' })
@@ -242,7 +285,7 @@ it('streams a run and tool, replaces the draft with the stored reply, and loads 
   expect(within(screen.getByRole('complementary', { name: 'Agent traces' })).getByText('Hop 1/3').closest('article')).toHaveFocus()
   expect(request.mock.calls.some(([path]) => String(path).endsWith('/log'))).toBe(false)
   await user.click(within(child!).getByRole('button', { name: 'View execution log' }))
-  expect(await within(screen.getByRole('dialog')).findByText('Stored execution output.')).toBeVisible()
+  expect(await within(screen.getByRole('region', { name: 'Execution log · Writer' })).findByText('Stored execution output.')).toBeVisible()
 })
 
 it('upserts streamed rich parts and replaces them with the canonical persisted message', async () => {
@@ -610,4 +653,35 @@ it('allows a queued-only conversation to cancel its queued runs', async () => {
     method: 'POST', body: JSON.stringify({ cancelQueued: true, runIds: [queued.runId] }),
   }))
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel queued runs' })).toBeNull())
+})
+
+it('toggles light/dark theme, filters threads, populates starter prompts, and switches inspector tabs', async () => {
+  const user = userEvent.setup()
+  const second = { ...channel, id: 'second', title: 'Release checklist' }
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === `${base}/chat/threads`) return Response.json([channel, second])
+    if (url.pathname === `${base}/chat/threads/channel`) return Response.json(channel)
+    if (url.pathname.endsWith('/stream')) return streamingResponse().response
+    return Response.json([])
+  })
+  render(<ChatWorkspace token="fixture" companyId="company" companyName="Shiftwork" threadId="channel" />)
+
+  const chatApp = screen.getByRole('region', { name: 'Chat workspace' })
+  expect(chatApp).toHaveAttribute('data-chat-theme', 'dark')
+  await user.click(within(screen.getByRole('navigation', { name: 'Chat threads' })).getByRole('button', { name: 'Switch to light mode' }))
+  expect(chatApp).toHaveAttribute('data-chat-theme', 'light')
+  expect(window.localStorage.getItem('shiftwork:chat-theme')).toBe('light')
+
+  const threadNav = within(screen.getByRole('navigation', { name: 'Chat threads' }))
+  await threadNav.findByText('Release checklist')
+  await user.type(screen.getByRole('searchbox', { name: 'Search threads' }), 'Release')
+  expect(threadNav.queryByText('Field guide')).toBeNull()
+  expect(threadNav.getByText('Release checklist')).toBeVisible()
+
+  await user.click(await screen.findByRole('button', { name: 'Plan next steps' }))
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('@scout Outline the next 3 concrete steps for this channel.')
+
+  await user.click(screen.getByRole('tab', { name: 'Thread' }))
+  expect(screen.getByText(/Select.*on any message to view nested replies here\./)).toBeVisible()
 })

@@ -176,4 +176,8 @@ public interface TaskRunRepository extends ShiftworkRepository {
 		String heading, String extraText) {
 		return Optional.empty();
 	}
+
+	default Optional<UUID> appendContextToQueuedRun(UUID companyId, UUID runId, String heading, String extraText) {
+		return Optional.empty();
+	}
 }

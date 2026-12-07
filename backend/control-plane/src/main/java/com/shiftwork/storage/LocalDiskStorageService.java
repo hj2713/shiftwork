@@ -23,10 +23,7 @@ public class LocalDiskStorageService implements StorageService {
 	private final Path root;
 
 	public LocalDiskStorageService(ShiftworkProperties properties) {
-		String configured = properties == null || properties.storageDir() == null || properties.storageDir().isBlank()
-			? "./data/storage"
-			: properties.storageDir().strip();
-		this.root = Path.of(configured).toAbsolutePath().normalize();
+		this.root = ShiftworkProperties.resolveStorageRoot(properties);
 	}
 
 	@Override

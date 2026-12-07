@@ -14,6 +14,8 @@ import com.shiftwork.domain.*;
 import com.shiftwork.domain.ProviderConnectionResolver.ResolutionTier;
 import com.shiftwork.governance.AgentMemoryService;
 import com.shiftwork.governance.CostBudgetService;
+import com.shiftwork.guardrails.OutputGuardrails;
+import com.shiftwork.guardrails.PromptGuardrails;
 import com.shiftwork.security.OutputRedactor;
 import java.time.Instant;
 import java.util.List;
@@ -48,7 +50,22 @@ public class RunService {
 	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskService> taskServiceProvider;
 	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.task.TaskWorkProductService> workProductServiceProvider;
 	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.tools.ToolGrantService> toolGrantServiceProvider;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private com.shiftwork.governance.TieredMemoryService tieredMemory;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private com.shiftwork.governance.ProactiveMemoryInjector proactiveMemoryInjector;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private RunCheckpointService runCheckpointService;
 	private final org.springframework.beans.factory.ObjectProvider<com.shiftwork.governance.ApprovalService> approvalServiceProvider;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private RunDispatchWakeupBus dispatchWakeupBus;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private Phase4HarnessService phase4Harness;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private SpeculativeExecutionService speculativeExecution;
 
 	@org.springframework.beans.factory.annotation.Autowired
 	RunService(TaskRunRepository runs, AgentService agents, CompanyService companies, ConnectionService connections,
@@ -266,16 +283,53 @@ public class RunService {
 		var route = resolveExecutionRoute(connection, runner, manual, offline);
 		UUID id = UUID.randomUUID();
 		Instant now = Instant.now();
-		var packet = manual ? packet(id, task, agent, now, extraContext) : null;
+		String effectiveExtraContext = appendMilestoneResumeContext(company, task.id(), extraContext);
+		var packet = manual ? packet(id, task, agent, now, effectiveExtraContext) : null;
 		var saved = runs.insert(new TaskRunRepository.Start(id, company, task.id(), agentId, owner, agent.responsibleUserId(),
 			connection == null ? null : connection.id(), runner, manual || connection == null ? ProviderKind.MANUAL : connection.provider(),
 			manual || connection == null ? ConnectionAuthKind.MANUAL_HANDOFF : connection.authKind(),
 			manual || connection == null ? BillingModel.MANUAL_UNKNOWN : resolution.billingModel(),
 			route.status(), trigger, route.initialFailureKind(), manual ? null : agent.settings().modelId(), packet,
-			manual ? null : localPayload(id, task, agent, connection, extraContext), now, override, scheduledFor,
+			manual ? null : localPayload(id, task, agent, connection, effectiveExtraContext), now, override, scheduledFor,
 			chatThreadId, chatMessageId, parentRunId, traceId == null ? id : traceId, hopDepth, task.contractVersion()));
 		audit.record(company, agentId, id, owner, "run.created", "RUN", id, "Created task run");
+		if (phase4Harness != null) {
+			phase4Harness.linkEntities(company,
+				com.shiftwork.domain.Phase4HarnessModels.EntityLinkType.TASK, task.id().toString(),
+				com.shiftwork.domain.Phase4HarnessModels.EntityLinkType.RUN, id.toString(),
+				"HAS_RUN", java.util.Map.of("trigger", trigger.name()),
+				com.shiftwork.domain.Phase4HarnessModels.EntityActorType.SYSTEM, owner);
+			phase4Harness.subscribe(company, chatThreadId, task.id(), agentId, id, null, null,
+				com.shiftwork.domain.Phase4HarnessModels.SubscriptionMode.ACTIVE,
+				chatThreadId != null
+					? com.shiftwork.domain.Phase4HarnessModels.ChannelContext.CHAT_CHANNEL
+					: com.shiftwork.domain.Phase4HarnessModels.ChannelContext.TASK_LOG,
+				null);
+		}
+		if (saved.status() == RunStatus.QUEUED && dispatchWakeupBus != null) {
+			dispatchWakeupBus.requestWakeupAfterCommit();
+		}
 		return saved;
+	}
+
+	private String appendMilestoneResumeContext(UUID companyId, UUID taskId, String extraContext) {
+		if (phase4Harness == null || taskId == null) return extraContext;
+		var progress = phase4Harness.getTaskMilestones(companyId, taskId);
+		if (progress.items().isEmpty()) return extraContext;
+		StringBuilder sb = new StringBuilder();
+		if (extraContext != null && !extraContext.isBlank()) {
+			sb.append(extraContext.strip()).append("\n\n");
+		}
+		sb.append("## Feature List Resume State (").append(progress.passed()).append("/").append(progress.total()).append(" passed)\n");
+		if (progress.initScriptPath() != null && !progress.initScriptPath().isBlank()) {
+			sb.append("Init script: ").append(progress.initScriptPath()).append("\n");
+		}
+		for (var item : progress.items()) {
+			sb.append("- [").append(item.passes() ? "PASS" : "TODO").append("] ")
+				.append(item.featureKey()).append(": ").append(item.description()).append("\n");
+		}
+		sb.append("Skip already [PASS] items and complete only remaining [TODO] items.\n");
+		return sb.toString();
 	}
 
 	private record ExecutionRoute(boolean serverExecuted, RunStatus status, RunFailureKind initialFailureKind) {}
@@ -429,7 +483,7 @@ public class RunService {
 			connection == null ? settings.provider() : connection.provider(), settings.engineId());
 		boolean allowWrite = settings.permissions() == null || settings.permissions().canEditDocs();
 		var payload = new RunnerProtocol.RunPayload(runId, companyId, agentId, null, null,
-			redactor.redact(title), redactor.redact(compiledInstructions), redactor.redact(promptBody),
+			redactor.redact(title), redactor.redact(PromptGuardrails.apply(compiledInstructions)), redactor.redact(promptBody),
 			connection == null ? settings.provider() : connection.provider(),
 			connection == null ? ConnectionAuthKind.MANUAL_HANDOFF : connection.authKind(),
 			settings.modelId(), settings.thinkingEffort(),
@@ -445,6 +499,9 @@ public class RunService {
 			route.status(), trigger, route.initialFailureKind(), settings.modelId(), null, payload, Instant.now(), null, null,
 			chatThreadId, chatMessageId, parentRunId, effectiveTraceId, hopDepth));
 		audit.record(companyId, agentId, runId, requestedByUserId, "run.created", "RUN", runId, "Created chat run");
+		if (saved.status() == RunStatus.QUEUED && dispatchWakeupBus != null) {
+			dispatchWakeupBus.requestWakeupAfterCommit();
+		}
 		return saved;
 	}
 
@@ -554,6 +611,35 @@ public class RunService {
 		for (var event : safe) {
 			notifyEvent(runId, event.eventType(), event.payloadJson());
 		}
+		triggerProactiveMemory(runId, safe);
+	}
+
+	private void triggerProactiveMemory(UUID runId, List<TaskRunRepository.Event> events) {
+		if (proactiveMemoryInjector == null || events == null || events.isEmpty()) return;
+		try {
+			UUID companyId = runs.companyForRun(runId);
+			if (companyId == null) return;
+			UUID agentId = runs.find(companyId, runId).map(TaskRun::agentId).orElse(null);
+			List<String> texts = events.stream()
+				.map(e -> (e.eventType() == null ? "" : e.eventType() + " ") + (e.payloadJson() == null ? "" : e.payloadJson()))
+				.toList();
+			proactiveMemoryInjector.inspectAndInject(companyId, runId, agentId, texts);
+		} catch (Exception ignored) {
+			// Proactive injection must never fail event ingestion
+		}
+		if (runCheckpointService != null) {
+			for (var e : events) {
+				if ("usage_update".equals(e.eventType()) && e.payloadJson() != null) {
+					try {
+						JsonNode node = json.readTree(e.payloadJson());
+						long total = node.path("inputTokens").asLong(0) + node.path("outputTokens").asLong(0);
+						if (total > 0) {
+							runCheckpointService.recordMidRunTokens(runId, total, null);
+						}
+					} catch (Exception ignored) {}
+				}
+			}
+		}
 	}
 
 	@Transactional
@@ -566,7 +652,9 @@ public class RunService {
 	boolean completeServerRun(UUID companyId, UUID runId, UUID taskId, UUID claimId, UUID agentId, BillingModel billingModel,
 		TaskRunRepository.Result result) {
 		var safe = new TaskRunRepository.Result(result.status(), result.failureKind(),
-			redactor.redact(result.summary()), redactor.redact(result.output()), redactor.redact(result.message()),
+			redactor.redact(result.summary()),
+			OutputGuardrails.sanitizeUserFacingText(redactor.redact(result.output())),
+			OutputGuardrails.sanitizeUserFacingText(redactor.redact(result.message())),
 			result.retryAfterSec(), result.inputTokens(), result.cachedInputTokens(), result.outputTokens());
 		var applied = runs.completeServerRunIfClaimed(runId, companyId, taskId, claimId, billingModel, safe);
 		if (applied.isEmpty()) {
@@ -576,25 +664,26 @@ public class RunService {
 		if (workspaceService != null) {
 			boolean succeeded = effective == RunStatus.SUCCEEDED;
 			boolean cancelled = effective == RunStatus.CANCELLED;
+			boolean preserveOnStop = cancelled && shouldPreserveWorktreeOnStop(companyId, runId);
 			try {
 				var metaOpt = runs.findWorkspaceMetadata(companyId, runId);
-				var release = workspaceService.releaseRunWorktree(companyId, runId, !cancelled, true);
+				var release = workspaceService.releaseRunWorktree(companyId, runId, !cancelled || preserveOnStop, true);
 				String baseSha = metaOpt.map(TaskRunRepository.RunWorkspaceMetadata::baseCommitSha).orElse(null);
 				boolean hasCommits = release.headCommitSha() != null
 					&& !release.headCommitSha().isBlank()
 					&& !release.headCommitSha().equals(baseSha);
 				RunWorkspaceState terminalWorkspaceState = succeeded
 					? RunWorkspaceState.COMPLETED_UNMERGED
-					: cancelled
+					: (cancelled && !preserveOnStop)
 						? RunWorkspaceState.PRUNED
-						: (hasCommits ? RunWorkspaceState.COMPLETED_UNMERGED : RunWorkspaceState.PRUNED);
+						: (hasCommits || preserveOnStop ? RunWorkspaceState.COMPLETED_UNMERGED : RunWorkspaceState.PRUNED);
 				runs.markRunWorkspaceCompleted(
 					runId,
 					terminalWorkspaceState,
 					release.headCommitSha(),
 					release.worktreeRemoved() ? Instant.now() : null
 				);
-				if (!cancelled && taskId != null && workProductServiceProvider != null) {
+				if ((!cancelled || (preserveOnStop && hasCommits)) && taskId != null && workProductServiceProvider != null) {
 					var wpService = workProductServiceProvider.getIfAvailable();
 					if (wpService != null) {
 						String runBranch = metaOpt.map(TaskRunRepository.RunWorkspaceMetadata::runBranch)
@@ -612,6 +701,10 @@ public class RunService {
 			} catch (RuntimeException ignored) {}
 		}
 		audit.record(companyId, agentId, runId, null, "run.completed", "RUN", runId, "Server run finished");
+		if (speculativeExecution != null) {
+			speculativeExecution.closeRunningForRun(companyId, runId, effective == RunStatus.SUCCEEDED,
+				effective == RunStatus.SUCCEEDED ? "Parent run completed" : "Parent run ended (" + effective.name() + ")");
+		}
 		evaluateTaskWakeProgress(companyId, taskId, agentId, runId, effective);
 		if (costBudgets != null) {
 			costBudgets.checkCircuitBreaker(companyId, agentId, billingModel);
@@ -662,6 +755,7 @@ public class RunService {
 		for (var event : safe) {
 			notifyEvent(run, event.eventType(), event.payloadJson());
 		}
+		triggerProactiveMemory(run, safe);
 		return lease.cancelRequested();
 	}
 
@@ -684,7 +778,10 @@ public class RunService {
 					runs.recordLateUsage(run, usage.inputTokens(), usage.cachedInputTokens(), usage.outputTokens());
 				}
 				if (status == RunStatus.CANCELLED && input.workspace() != null) {
-					runs.markRunWorkspaceCompleted(run, RunWorkspaceState.PRUNED, input.workspace().headCommitSha(), Instant.now());
+					boolean preserveOnStop = shouldPreserveWorktreeOnStop(lease.companyId(), run);
+					runs.markRunWorkspaceCompleted(run,
+						preserveOnStop ? RunWorkspaceState.COMPLETED_UNMERGED : RunWorkspaceState.PRUNED,
+						input.workspace().headCommitSha(), Instant.now());
 				}
 				return find(lease.companyId(), run);
 			}
@@ -701,19 +798,25 @@ public class RunService {
 			redactedOutput, redactedFailure, input.retryAfterSec(),
 			usage == null ? null : usage.inputTokens(), usage == null ? null : usage.cachedInputTokens(),
 			usage == null ? null : usage.outputTokens()));
+		boolean preserveOnStop = effective == RunStatus.CANCELLED && shouldPreserveWorktreeOnStop(lease.companyId(), run);
+		boolean hasCommitsForProducts = false;
 		if (input.workspace() != null) {
 			boolean hasHead = input.workspace().headCommitSha() != null && !input.workspace().headCommitSha().isBlank();
 			boolean hasCommits = Boolean.TRUE.equals(input.workspace().hasChanges())
 				|| (hasHead && !input.workspace().headCommitSha().equals(input.workspace().baseCommitSha()));
+			hasCommitsForProducts = hasCommits
+				|| (input.workspace().commits() != null && !input.workspace().commits().isEmpty());
 			RunWorkspaceState wsState = effective == RunStatus.SUCCEEDED
 				? RunWorkspaceState.COMPLETED_UNMERGED
 				: effective == RunStatus.CANCELLED
-					? RunWorkspaceState.PRUNED
+					? (preserveOnStop ? RunWorkspaceState.COMPLETED_UNMERGED : RunWorkspaceState.PRUNED)
 					: (hasCommits ? RunWorkspaceState.COMPLETED_UNMERGED : RunWorkspaceState.PRUNED);
 			runs.markRunWorkspaceCompleted(run, wsState, input.workspace().headCommitSha(), Instant.now());
 		}
 		var saved = find(lease.companyId(), run);
-		if (input.workspace() != null && effective != RunStatus.CANCELLED && lease.taskId() != null
+		if (input.workspace() != null
+			&& (effective != RunStatus.CANCELLED || (preserveOnStop && hasCommitsForProducts))
+			&& lease.taskId() != null
 			&& workProductServiceProvider != null) {
 			var wpService = workProductServiceProvider.getIfAvailable();
 			if (wpService != null) {
@@ -740,6 +843,10 @@ public class RunService {
 			}
 		}
 		audit.record(lease.companyId(), saved.agentId(), run, null, "run.completed", "RUN", run, "Local run finished");
+		if (speculativeExecution != null) {
+			speculativeExecution.closeRunningForRun(lease.companyId(), run, effective == RunStatus.SUCCEEDED,
+				effective == RunStatus.SUCCEEDED ? "Parent run completed" : "Parent run ended (" + effective.name() + ")");
+		}
 		evaluateTaskWakeProgress(lease.companyId(), lease.taskId(), saved.agentId(), run, effective);
 		String notifyOutput = effective == RunStatus.CANCELLED ? null : redactedOutput;
 		String notifyFailure = effective == RunStatus.CANCELLED && (redactedFailure == null || redactedFailure.isBlank())
@@ -866,7 +973,13 @@ public class RunService {
 		ProviderConnectionResolver.ConnectionSummary connection, String extraContext) {
 		var instructions = new StringBuilder();
 		for (var file : runs.instructions(agent.id())) append(instructions, file.filename(), file.content());
-		if (agentMemories != null) {
+		if (tieredMemory != null) {
+			String tieredBlock = tieredMemory.buildBudgetedMemoryBlock(agent.companyId(), agent.id(),
+				com.shiftwork.governance.TieredMemoryService.CORE_MEMORY_BYTE_BUDGET);
+			if (!tieredBlock.isBlank()) {
+				append(instructions, "3-Tier Memory & Learned Skills", tieredBlock);
+			}
+		} else if (agentMemories != null) {
 			for (var memory : agentMemories.runtimeMemories(agent.companyId(), agent.id())) {
 				append(instructions, "Working memory · " + memory.memoryKey(), memory.content());
 			}
@@ -896,7 +1009,7 @@ public class RunService {
 		String engineId = com.shiftwork.adapter.acp.AcpEngineRegistry.resolveEngineId(settings.provider(), settings.engineId());
 		boolean allowWrite = settings.permissions() == null || settings.permissions().canEditDocs();
 		var base = new RunnerProtocol.RunPayload(run, agent.companyId(), agent.id(), task.id(), task.issueKey(),
-			redactor.redact(task.title()), redactor.redact(instructions.toString()), redactor.redact(prompt.toString()),
+			redactor.redact(task.title()), redactor.redact(PromptGuardrails.apply(instructions.toString())), redactor.redact(prompt.toString()),
 			settings.provider(), connection == null ? null : connection.authKind(), settings.modelId(), settings.thinkingEffort(),
 			settings.permissions().canWebSearch() && (connection == null || connection.capabilities().supportsWebSearch()),
 			settings.timeoutSec(), settings.graceSec());
@@ -1007,6 +1120,9 @@ public class RunService {
 		);
 		boolean inPlace = input.inPlace() == null || Boolean.TRUE.equals(input.inPlace());
 		runs.pauseRunForApproval(lease.companyId(), runId, created.id(), inPlace);
+		if (speculativeExecution != null) {
+			speculativeExecution.startReadOnlySpeculation(lease.companyId(), lease.taskId(), runId, created.id(), current.agentId());
+		}
 		int seq = runs.nextServerStatusSequence(runId);
 		try {
 			String payloadJson = json.writeValueAsString(java.util.Map.of(
@@ -1032,6 +1148,10 @@ public class RunService {
 	@Transactional
 	public void pauseRunForApproval(UUID companyId, UUID runId, UUID approvalId, boolean inPlace, String summary) {
 		runs.pauseRunForApproval(companyId, runId, approvalId, inPlace);
+		if (speculativeExecution != null) {
+			var current = find(companyId, runId);
+			speculativeExecution.startReadOnlySpeculation(companyId, current.taskId(), runId, approvalId, current.agentId());
+		}
 		int seq = runs.nextServerStatusSequence(runId);
 		try {
 			String payloadJson = json.writeValueAsString(java.util.Map.of(
@@ -1152,6 +1272,123 @@ public class RunService {
 		agents.get(user, scoped, agent);
 		if (from != null && to != null && from.isAfter(to)) throw invalidRunnerInput("Invalid activity time range");
 		return audit.activity(scoped, agent, action, entityType, from, to, actor);
+	}
+
+	private boolean shouldPreserveWorktreeOnStop(UUID companyId, UUID runId) {
+		if (phase4Harness == null) return false;
+		return phase4Harness.listSteeringCommands(companyId, runId).stream()
+			.anyMatch(cmd -> cmd.kind() == com.shiftwork.domain.Phase4HarnessModels.SteeringCommandKind.STOP
+				&& cmd.preserveWorktree());
+	}
+
+	@Transactional
+	public com.shiftwork.domain.Phase4HarnessModels.SteeringCommand steerRun(
+		AuthenticatedUser user, UUID company, UUID id, String guidance
+	) {
+		TaskRun run = get(user, company, id);
+		UUID owner = companies.requireOwner(user, run.companyId());
+		if (run.status().isTerminal()) {
+			throw ApiException.conflict("RUN_ALREADY_TERMINAL", "Cannot steer a completed or cancelled run.");
+		}
+		String safeGuidance = redactor.redact(guidance == null ? "" : guidance.strip());
+		if (safeGuidance.isBlank()) {
+			throw ApiException.invalid("STEER_GUIDANCE_REQUIRED", "Steering guidance must not be blank.");
+		}
+		var cmd = phase4Harness != null
+			? phase4Harness.enqueueSteering(run.companyId(), id,
+				com.shiftwork.domain.Phase4HarnessModels.SteeringCommandKind.STEER, safeGuidance, owner, true)
+			: null;
+		boolean deliveredLive = steerActiveRun(id, safeGuidance);
+		if (deliveredLive && cmd != null) {
+			phase4Harness.markSteeringStatus(cmd.id(),
+				com.shiftwork.domain.Phase4HarnessModels.SteeringCommandStatus.DELIVERED);
+		} else if (!run.status().isTerminal() && run.status() != RunStatus.RUNNING) {
+			// Append at the tail of promptBody to preserve prompt prefix caching (covers both task and chat queued runs).
+			var appended = runs.appendContextToQueuedRun(run.companyId(), id,
+				"User Guidance (Tail-Appended)", safeGuidance);
+			if (appended.isPresent() && cmd != null) {
+				phase4Harness.markSteeringStatus(cmd.id(),
+					com.shiftwork.domain.Phase4HarnessModels.SteeringCommandStatus.APPLIED);
+			}
+		}
+		audit.record(run.companyId(), run.agentId(), id, owner, "run.steered", "RUN", id,
+			"Injected live steering guidance");
+		if (dispatchWakeupBus != null && run.status() == RunStatus.QUEUED) {
+			dispatchWakeupBus.requestWakeupAfterCommit();
+		}
+		return phase4Harness != null && cmd != null
+			? phase4Harness.listSteeringCommands(run.companyId(), id).stream()
+				.filter(c -> c.id().equals(cmd.id())).findFirst().orElse(cmd)
+			: cmd;
+	}
+
+	@Transactional
+	public TaskRun stopRun(AuthenticatedUser user, UUID company, UUID id, boolean preserveWorktree, String reason) {
+		TaskRun run = get(user, company, id);
+		UUID owner = companies.requireOwner(user, run.companyId());
+		if (phase4Harness != null) {
+			phase4Harness.enqueueSteering(run.companyId(), id,
+				com.shiftwork.domain.Phase4HarnessModels.SteeringCommandKind.STOP,
+				reason == null ? "Graceful stop requested by owner." : redactor.redact(reason),
+				owner, preserveWorktree);
+		}
+		return cancel(user, company, id);
+	}
+
+	@Transactional
+	public void pauseRunForWatchdog(UUID companyId, UUID runId, String reason) {
+		Optional<TaskRun> found = runs.find(companyId, runId);
+		if (found.isEmpty() || found.get().status() != RunStatus.RUNNING) {
+			return;
+		}
+		var approvals = approvalServiceProvider == null ? null : approvalServiceProvider.getIfAvailable();
+		if (approvals != null) {
+			var created = approvals.createAcpPermissionApproval(
+				companyId, found.get().agentId(), runId, found.get().taskId(),
+				com.shiftwork.domain.ApprovalModels.ApprovalActionKind.TOOL_PERMISSION,
+				redactor.redact(reason == null ? "Watchdog paused run for human guidance" : reason),
+				java.util.Map.of("source", "WATCHDOG"), "HIGH", null
+			);
+			runs.pauseRunForApproval(companyId, runId, created.id(), true);
+			if (speculativeExecution != null) {
+				speculativeExecution.startReadOnlySpeculation(
+					companyId, found.get().taskId(), runId, created.id(), found.get().agentId());
+			}
+		}
+		int seq = runs.nextServerStatusSequence(runId);
+		try {
+			String payloadJson = json.writeValueAsString(java.util.Map.of(
+				"status", "AWAITING_APPROVAL",
+				"source", "WATCHDOG",
+				"summary", redactor.redact(reason == null ? "Watchdog paused run" : reason)));
+			runs.saveEvents(runId, List.of(new TaskRunRepository.Event(seq, "status", payloadJson, Instant.now())));
+			notifyEvent(runId, "status", payloadJson);
+		} catch (RuntimeException ignored) {}
+	}
+
+	@Transactional
+	public void haltRunForWatchdog(UUID companyId, UUID runId, String reason) {
+		Optional<TaskRun> found = runs.find(companyId, runId);
+		if (found.isEmpty() || found.get().status().isTerminal()) {
+			return;
+		}
+		TaskRun current = found.get();
+		String safeReason = redactor.redact(reason == null ? "Watchdog halted run cleanly" : reason);
+		BillingModel billing = current.authKind() == ConnectionAuthKind.SERVER_API_KEY
+			? BillingModel.API_METERED
+			: BillingModel.SUBSCRIPTION_ALLOWANCE;
+		runs.completeServerRunIfClaimed(runId, companyId, current.taskId(), null, billing,
+			new TaskRunRepository.Result(RunStatus.FAILED, RunFailureKind.WATCHDOG_HALTED,
+				safeReason, null, safeReason, null, null, null, null));
+		if (speculativeExecution != null) {
+			speculativeExecution.closeRunningForRun(companyId, runId, false, safeReason);
+		}
+		if (workspaceService != null) {
+			try {
+				workspaceService.releaseRunWorktree(companyId, runId, true, true);
+			} catch (Exception ignored) {}
+		}
+		evaluateTaskWakeProgress(companyId, current.taskId(), current.agentId(), runId, RunStatus.FAILED);
 	}
 
 	@Transactional

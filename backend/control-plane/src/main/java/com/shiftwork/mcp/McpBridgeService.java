@@ -11,10 +11,13 @@ import com.shiftwork.domain.ApprovalModels.ApprovalRequest;
 import com.shiftwork.domain.TaskPriority;
 import com.shiftwork.domain.TaskStatus;
 import com.shiftwork.domain.ToolKind;
+import com.shiftwork.domain.VerificationModels.RunVerificationRecord;
 import com.shiftwork.doc.DocumentService;
 import com.shiftwork.governance.ApprovalService;
 import com.shiftwork.run.RunService;
 import com.shiftwork.run.RunSpillService;
+import com.shiftwork.run.RunVerificationService;
+import com.shiftwork.run.RunVerificationService.IncomingWebPreviewResult;
 import com.shiftwork.security.AgentToolPrincipal;
 import com.shiftwork.task.AgentTaskToolService;
 import com.shiftwork.task.AgentTaskToolService.AgentTaskContextView;
@@ -24,6 +27,7 @@ import com.shiftwork.tools.ToolGrantService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +47,7 @@ public class McpBridgeService {
 	private final RunSpillService spills;
 	private final GmailReadService gmail;
 	private final ToolGrantService toolGrants;
+	private final RunVerificationService verifications;
 
 	public record PublishArtifactResult(
 		String outcomeStatus,
@@ -60,6 +65,21 @@ public class McpBridgeService {
 		GmailReadService gmail,
 		ToolGrantService toolGrants
 	) {
+		this(agents, runs, taskTools, approvals, documents, spills, gmail, toolGrants, null);
+	}
+
+	@Autowired
+	public McpBridgeService(
+		AgentService agents,
+		RunService runs,
+		AgentTaskToolService taskTools,
+		ApprovalService approvals,
+		DocumentService documents,
+		RunSpillService spills,
+		GmailReadService gmail,
+		ToolGrantService toolGrants,
+		RunVerificationService verifications
+	) {
 		this.agents = agents;
 		this.runs = runs;
 		this.taskTools = taskTools;
@@ -68,6 +88,7 @@ public class McpBridgeService {
 		this.spills = spills;
 		this.gmail = gmail;
 		this.toolGrants = toolGrants;
+		this.verifications = verifications;
 	}
 
 	public AgentTaskContextView taskStatus(AgentToolPrincipal principal, UUID taskId) {
@@ -240,6 +261,119 @@ public class McpBridgeService {
 			query == null ? "" : query,
 			capped
 		);
+	}
+
+	public RunVerificationRecord recordWebPreviewVerification(
+		AgentToolPrincipal principal,
+		IncomingWebPreviewResult input
+	) {
+		requireActiveAgent(principal);
+		if (verifications == null) {
+			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "VERIFICATION_UNAVAILABLE",
+				"Web preview verification service is not configured.");
+		}
+		return verifications.recordWebPreviewVerification(principal.companyId(), principal.runId(), input);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private com.shiftwork.run.Phase4HarnessService phase4Harness;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private com.shiftwork.governance.TieredMemoryService tieredMemory;
+
+	public record MemoryRecallResult(
+		List<com.shiftwork.domain.Phase5HarnessModels.MemoryRecord> memories,
+		List<com.shiftwork.domain.Phase5HarnessModels.LearnedSkill> skills
+	) {}
+
+	public MemoryRecallResult recallMemory(AgentToolPrincipal principal, String query, Integer limit) {
+		requireActiveAgent(principal);
+		if (tieredMemory == null) {
+			return new MemoryRecallResult(List.of(), List.of());
+		}
+		int capped = Math.max(1, Math.min(limit == null ? 8 : limit, 20));
+		var memories = tieredMemory.searchMemories(principal.companyId(), principal.agentId(), query, capped);
+		memories.forEach(m -> tieredMemory.recordMemoryAccess(m.id()));
+		var skills = tieredMemory.searchActiveSkills(principal.companyId(), query, capped);
+		return new MemoryRecallResult(memories, skills);
+	}
+
+	public com.shiftwork.domain.Phase5HarnessModels.MemoryRecord writeMemory(
+		AgentToolPrincipal principal,
+		com.shiftwork.domain.Phase5HarnessModels.MemoryTier tier,
+		com.shiftwork.domain.Phase5HarnessModels.MemoryScope scope,
+		String memoryKey,
+		String title,
+		String content,
+		List<String> tags,
+		Integer importance
+	) {
+		requireActiveAgent(principal);
+		if (tieredMemory == null) {
+			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "MEMORY_UNAVAILABLE",
+				"Tiered memory service is not configured.");
+		}
+		var run = runs.getForAgentRun(principal.companyId(), principal.runId());
+		return tieredMemory.upsertMemory(
+			null,
+			principal.companyId(),
+			principal.agentId(),
+			run.taskId(),
+			tier == null ? com.shiftwork.domain.Phase5HarnessModels.MemoryTier.EPISODIC : tier,
+			scope == null ? com.shiftwork.domain.Phase5HarnessModels.MemoryScope.AGENT : scope,
+			memoryKey,
+			title,
+			content,
+			tags,
+			importance == null ? 60 : importance,
+			0.9,
+			false,
+			principal.runId(),
+			null
+		);
+	}
+
+	public com.shiftwork.domain.Phase5HarnessModels.LearnedSkill saveSkill(
+		AgentToolPrincipal principal,
+		String slug,
+		String title,
+		String summary,
+		String skillMarkdown,
+		List<String> triggerKeywords
+	) {
+		requireActiveAgent(principal);
+		if (tieredMemory == null) {
+			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "MEMORY_UNAVAILABLE",
+				"Tiered memory service is not configured.");
+		}
+		return tieredMemory.saveLearnedSkill(
+			null,
+			principal.companyId(),
+			principal.agentId(),
+			slug,
+			title,
+			summary,
+			skillMarkdown,
+			triggerKeywords,
+			0.85,
+			principal.runId(),
+			com.shiftwork.domain.Phase5HarnessModels.SkillStatus.ACTIVE
+		);
+	}
+
+	public com.shiftwork.domain.Phase4HarnessModels.FeatureMilestoneProgress syncFeatureMilestones(
+		AgentToolPrincipal principal,
+		String initScriptPath,
+		List<com.shiftwork.database.repository.Phase4HarnessRepository.FeatureMilestoneInput> items
+	) {
+		requireActiveAgent(principal);
+		if (phase4Harness == null) {
+			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "HARNESS_UNAVAILABLE",
+				"Phase 4 harness service is not configured.");
+		}
+		var run = runs.getForAgentRun(principal.companyId(), principal.runId());
+		return phase4Harness.upsertFeatureMilestones(
+			principal.companyId(), run.taskId(), principal.runId(), initScriptPath, items);
 	}
 
 	private AgentProfile requireActiveAgent(AgentToolPrincipal principal) {

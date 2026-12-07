@@ -2,6 +2,7 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { NewTaskDialog, RunDetailDialog, TaskWorkspace } from './TaskWorkspace'
+import { ActiveTaskRun } from './TaskDialogs'
 import type { Agent, TaskDetail, TaskRun } from './types'
 
 const company = { id: 'company', name: 'Field Notes', goal: null, createdAt: '2026-11-28T00:00:00Z' }
@@ -20,6 +21,47 @@ const task = {
   priority: 'MEDIUM', assignedAgentId: 'agent', assignedAgentName: 'Scout', activeRunId: null,
   activeRunStatus: null, linkedDocIds: [],
 }
+
+it('steers and stops queued runs and resets controls when the active run changes', async () => {
+  const queued = { ...manualRun, status: 'QUEUED', manualHandoffPacket: null }
+  const waiting = { ...queued, id: 'next', status: 'AWAITING_LOCAL_RUNNER' }
+  const request = vi.mocked(fetch).mockImplementation(async (input) => {
+    const path = String(input)
+    if (path.endsWith('/runs/run')) return Response.json(queued)
+    if (path.endsWith('/runs/next')) return Response.json(waiting)
+    if (path.endsWith('/runs/run/steer')) return Response.json({ runId: 'run', status: 'APPLIED' })
+    if (path.endsWith('/runs/next/steer')) return Response.json({ runId: 'next', status: 'PENDING' })
+    if (path.endsWith('/runs/next/stop')) return Response.json({ ...waiting, status: 'CANCELLED' })
+    return new Response(null, { status: 404 })
+  })
+  const user = userEvent.setup()
+  const onTerminal = vi.fn()
+  const view = render(<ActiveTaskRun token="fixture" companyId={company.id} runId="run" status="QUEUED" onTerminal={onTerminal} />)
+  const guidance = () => screen.getByRole('textbox', { name: 'Guide this run' })
+  await user.type(await screen.findByRole('textbox', { name: 'Guide this run' }), 'Update the brief.')
+  await user.click(screen.getByRole('button', { name: 'Send guidance' }))
+  expect(await screen.findByText('Guidance applied.')).toBeVisible()
+  await user.type(guidance(), 'Draft for the first run')
+  await user.click(screen.getByRole('button', { name: 'Stop run' }))
+
+  view.rerender(<ActiveTaskRun token="fixture" companyId={company.id} runId="next" status="AWAITING_LOCAL_RUNNER" onTerminal={onTerminal} />)
+  expect(await screen.findByRole('textbox', { name: 'Guide this run' })).toHaveValue('')
+  expect(screen.queryByRole('button', { name: 'Confirm stop' })).toBeNull()
+  expect(screen.queryByText('Guidance applied.')).toBeNull()
+  await user.type(guidance(), 'Use the saved brief.')
+  await user.click(screen.getByRole('button', { name: 'Send guidance' }))
+  expect(await screen.findByText('Guidance queued for this run.')).toBeVisible()
+  expect(request).toHaveBeenCalledWith('/api/companies/company/runs/next/steer', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ guidance: 'Use the saved brief.' }),
+  }))
+  await user.click(screen.getByRole('button', { name: 'Stop run' }))
+  await user.click(screen.getByRole('button', { name: 'Confirm stop' }))
+  expect(request).toHaveBeenCalledWith('/api/companies/company/runs/next/stop', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ preserveWorktree: true }),
+  }))
+  expect(await screen.findByText('Cancelled')).toBeVisible()
+  expect(onTerminal).toHaveBeenCalledOnce()
+})
 
 it('offers reauthorization from a failed run without rendering provider diagnostics', async () => {
   const authPath = '/run/credentials/provider/auth.json'

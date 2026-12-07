@@ -22,7 +22,7 @@ management:
       show-details: when_authorized
 
 shiftwork:
-  storage-dir: ${SHIFTWORK_STORAGE_DIR:./data/storage}
+  storage-dir: ${SHIFTWORK_STORAGE_DIR:${user.home}/.shiftwork/storage}
   web-origin: ${SHIFTWORK_WEB_ORIGIN:}
   vault-master-key-base64: ${SHIFTWORK_VAULT_KEY:}
   capability-signing-key: ${SHIFTWORK_CAPABILITY_SIGNING_KEY:}
@@ -56,3 +56,9 @@ shiftwork:
     command-override: ${SHIFTWORK_ACP_COMMAND_OVERRIDE:}
     mcp-command: ${SHIFTWORK_MCP_COMMAND:node}
     mcp-script-path: ${SHIFTWORK_MCP_SCRIPT_PATH:../runner/src/shiftwork-mcp.mjs}
+  evaluator:
+    enabled: ${SHIFTWORK_EVALUATOR_ENABLED:true}
+    max-rounds: ${SHIFTWORK_EVALUATOR_MAX_ROUNDS:2}
+  preview:
+    token-ttl-sec: ${SHIFTWORK_PREVIEW_TOKEN_TTL_SEC:900}
+    base-url: ${SHIFTWORK_PREVIEW_BASE_URL:}

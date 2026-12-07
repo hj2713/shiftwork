@@ -34,7 +34,7 @@ async function report(client, id, result) {
 }
 
 export async function work(client, device, shutdown, {
-  execute = executeRun, heartbeatMs = 10000, pollMs = 1500, warn = () => {}, workspaceRoot,
+  execute = executeRun, heartbeatMs = 10000, pollMs = 1500, warn = () => {}, workspaceRoot, onSteer,
 } = {}) {
   const stop = new AbortController()
   const signal = AbortSignal.any([shutdown, stop.signal])
@@ -42,12 +42,43 @@ export async function work(client, device, shutdown, {
   let fatal
   let online = false
 
+  async function deliverSteeringCommands(targetActive, commands) {
+    if (!targetActive || !Array.isArray(commands) || commands.length === 0) return
+    const handledIds = []
+    for (const cmd of commands) {
+      if (!cmd || !cmd.id || targetActive.seenSteeringIds.has(cmd.id)) continue
+      if (cmd.kind === 'STOP') {
+        targetActive.cancel.abort()
+        if (typeof targetActive.steerHandler === 'function') {
+          await targetActive.steerHandler(cmd).catch(() => {})
+        }
+        targetActive.seenSteeringIds.add(cmd.id)
+        handledIds.push(cmd.id)
+      } else if (typeof onSteer === 'function') {
+        await onSteer(targetActive.id, cmd)
+        targetActive.seenSteeringIds.add(cmd.id)
+        handledIds.push(cmd.id)
+      } else if (typeof targetActive.steerHandler === 'function') {
+        await targetActive.steerHandler(cmd)
+        targetActive.seenSteeringIds.add(cmd.id)
+        handledIds.push(cmd.id)
+      }
+    }
+    if (handledIds.length > 0) {
+      await client.post('/runs/' + targetActive.id + '/steer-ack', { commandIds: handledIds }).catch(() => {})
+    }
+  }
+
   async function heartbeat() {
     while (!signal.aborted) {
       try {
         const reply = await client.post('/heartbeat', { ...device, activeRunIds: active ? [active.id] : [] })
         online = true
         if (active && reply.cancelRunIds?.includes(active.id)) active.cancel.abort()
+        if (active && Array.isArray(reply.steeringCommands) && reply.steeringCommands.length > 0) {
+          const matching = reply.steeringCommands.filter(cmd => !cmd.runId || cmd.runId === active.id)
+          await deliverSteeringCommands(active, matching)
+        }
       } catch (error) {
         online = false
         if (tokenDenied(error)) {
@@ -75,7 +106,7 @@ export async function work(client, device, shutdown, {
           const [run] = await client.post('/runs/claim', claimBody)
           if (run) {
             const cancel = new AbortController()
-            active = { id: run.runId, cancel }
+            active = { id: run.runId, cancel, seenSteeringIds: new Set(), steerHandler: null }
             let workspace
             try {
               workspace = await prepareRunWorkspace(run, { client, workspaceRoot })
@@ -83,6 +114,11 @@ export async function work(client, device, shutdown, {
               const runSignal = AbortSignal.any([signal, cancel.signal, AbortSignal.timeout(timeout * 1000)])
               let eventQueue = Promise.resolve()
               let lastSequence = 0
+              const registerSteer = fn => {
+                if (active && active.id === run.runId) {
+                  active.steerHandler = typeof fn === 'function' ? fn : null
+                }
+              }
               const onEvent = event => {
                 if (Number.isInteger(event?.sequence) && event.sequence > lastSequence) {
                   lastSequence = event.sequence
@@ -92,6 +128,9 @@ export async function work(client, device, shutdown, {
                   try {
                     const ack = await client.post('/runs/' + run.runId + '/events', { events: [event] })
                     if (ack.cancelRequested) cancel.abort()
+                    if (Array.isArray(ack.steeringCommands) && ack.steeringCommands.length > 0) {
+                      await deliverSteeringCommands(active, ack.steeringCommands)
+                    }
                   } catch (error) {
                     if (tokenDenied(error)) {
                       fatal = error
@@ -103,7 +142,7 @@ export async function work(client, device, shutdown, {
                 })
                 return eventQueue
               }
-              let result = await execute(run, runSignal, { cwd: workspace.workDir, client, onEvent })
+              let result = await execute(run, runSignal, { cwd: workspace.workDir, client, onEvent, registerSteer })
               await eventQueue
               const inlineCap = Number.isInteger(run.acp?.maxSpillInlineBytes) && run.acp.maxSpillInlineBytes > 0
                 ? run.acp.maxSpillInlineBytes : 4096

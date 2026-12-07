@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -440,6 +441,79 @@ public final class GitExecutionWorkspaceManager implements ExecutionWorkspaceMan
 		}
 	}
 
+	@Override
+	public String writeCompanyFile(UUID companyId, String companyName, String defaultBranch,
+		String relativePath, String content, String commitMessage) {
+		if (companyId == null || TextUtils.isBlank(relativePath)) {
+			throw new IllegalArgumentException("companyId and relativePath are required");
+		}
+		String cleanRel = relativePath.replace('\\', '/').replaceAll("^/+", "");
+		if (cleanRel.contains("..") || cleanRel.startsWith(".git/") || cleanRel.equals(".git")) {
+			throw new IllegalArgumentException("Invalid relative workspace path: " + relativePath);
+		}
+		synchronized (companyLock(companyId)) {
+			CompanyRepoState state = ensureCompanyRepository(companyId, companyName, defaultBranch);
+			Path repoDir = Path.of(state.repoRootPath()).toAbsolutePath().normalize();
+			Path gitHome = companyGitHomeDir(companyId);
+			Path target = repoDir.resolve(cleanRel).normalize();
+			if (!target.startsWith(repoDir)) {
+				throw new IllegalArgumentException("Path escapes company repository: " + relativePath);
+			}
+			try {
+				Files.createDirectories(target.getParent());
+				Files.writeString(target, content == null ? "" : content, java.nio.charset.StandardCharsets.UTF_8);
+			} catch (IOException e) {
+				throw new IllegalStateException("Failed writing company workspace file " + cleanRel, e);
+			}
+			requireGit(repoDir, gitHome, "checkout", "-f", state.defaultBranch());
+			runGit(repoDir, gitHome, "add", "--", cleanRel);
+			GitResult staged = runGit(repoDir, gitHome, "diff", "--cached", "--quiet");
+			if (staged.exitCode() == 1) {
+				String msg = TextUtils.isBlank(commitMessage) ? "Update " + cleanRel : commitMessage.strip();
+				requireGit(repoDir, gitHome, "commit", "--no-verify", "-m", msg);
+			}
+			return resolveCommit(repoDir, gitHome, state.defaultBranch());
+		}
+	}
+
+	@Override
+	public String writeWorktreeSnapshot(UUID companyId, UUID runId) {
+		if (companyId == null || runId == null) {
+			throw new IllegalArgumentException("companyId and runId are required");
+		}
+		synchronized (companyLock(companyId)) {
+			Path worktreeDir = runWorktreeDir(companyId, runId);
+			Path gitHome = companyGitHomeDir(companyId);
+			if (!Files.isDirectory(worktreeDir)) {
+				Path repoDir = companyRepoDir(companyId);
+				return resolveCommit(repoDir, gitHome, "refs/heads/" + runBranchName(runId) + "^{tree}");
+			}
+			runGit(worktreeDir, gitHome, "add", "-A");
+			runGit(worktreeDir, gitHome, "reset", "-q", "--", ".env", ".env.*", "*.key", "*.pem");
+			GitResult treeRes = requireGit(worktreeDir, gitHome, "write-tree");
+			return treeRes.stdout().strip();
+		}
+	}
+
+	@Override
+	public void restoreWorktreeSnapshot(UUID companyId, UUID runId, String treeSha) {
+		if (companyId == null || runId == null || TextUtils.isBlank(treeSha)) {
+			throw new IllegalArgumentException("companyId, runId, and treeSha are required");
+		}
+		String cleanTree = treeSha.strip();
+		if (!cleanTree.matches("[0-9a-fA-F]{7,64}")) {
+			throw new IllegalArgumentException("Invalid git tree SHA: " + treeSha);
+		}
+		synchronized (companyLock(companyId)) {
+			Path worktreeDir = runWorktreeDir(companyId, runId);
+			Path gitHome = companyGitHomeDir(companyId);
+			if (!Files.isDirectory(worktreeDir)) {
+				throw new IllegalStateException("Worktree not provisioned for run " + runId);
+			}
+			requireGit(worktreeDir, gitHome, "read-tree", "--reset", "-u", cleanTree);
+		}
+	}
+
 	private TaskDiffStat readDiffStat(Path repoDir, Path gitHome, String[] numstatCmd, String[] statusCmd, int maxFiles) {
 		Map<String, String> statusByPath = new LinkedHashMap<>();
 		if (statusCmd != null) {
@@ -638,6 +712,98 @@ public final class GitExecutionWorkspaceManager implements ExecutionWorkspaceMan
 			throw new IllegalStateException("Git command failed (" + String.join(" ", args) + "): " + res.stderr());
 		}
 		return res;
+	}
+
+	@Override
+	public byte[] readRunFile(UUID companyId, UUID runId, String refOrBranch, String relativePath) {
+		if (companyId == null || TextUtils.isBlank(relativePath)) {
+			return null;
+		}
+		String cleanRel = sanitizeRelativeSnapshotPath(relativePath);
+		synchronized (companyLock(companyId)) {
+			if (runId != null) {
+				Path worktreeDir = runWorktreeDir(companyId, runId);
+				if (Files.isDirectory(worktreeDir)) {
+					try {
+						Path realRoot = worktreeDir.toRealPath();
+						Path candidate = realRoot.resolve(cleanRel).normalize();
+						if (!candidate.startsWith(realRoot) || candidate.equals(realRoot)) {
+							throw new IllegalArgumentException("Preview path escapes run worktree");
+						}
+						if (Files.isRegularFile(candidate)) {
+							Path realTarget = candidate.toRealPath();
+							if (!realTarget.startsWith(realRoot)) {
+								throw new IllegalArgumentException("Preview symlink escapes run worktree");
+							}
+							return Files.readAllBytes(realTarget);
+						}
+					} catch (IOException ex) {
+						throw new UncheckedIOException("Failed to read preview file from worktree", ex);
+					}
+				}
+			}
+			Path repoDir = companyRepoDir(companyId);
+			Path gitHome = companyGitHomeDir(companyId);
+			if (!Files.isDirectory(repoDir.resolve(".git"))) {
+				return null;
+			}
+			String cleanRef = sanitizeGitRef(TextUtils.defaultIfBlank(refOrBranch,
+				runId != null ? "shiftwork/run/" + runId : DEFAULT_BRANCH));
+			if (cleanRef == null) {
+				return null;
+			}
+			String resolvedSha = resolveCommit(repoDir, gitHome, cleanRef);
+			if (TextUtils.isBlank(resolvedSha)) {
+				return null;
+			}
+			return runGitBytes(repoDir, gitHome, "show", resolvedSha + ":" + cleanRel);
+		}
+	}
+
+	private static String sanitizeRelativeSnapshotPath(String rawPath) {
+		String normalized = rawPath.strip().replaceFirst("^/+", "");
+		if (normalized.isEmpty()
+			|| normalized.indexOf('\0') >= 0
+			|| normalized.contains("\\")
+			|| normalized.startsWith("-")) {
+			throw new IllegalArgumentException("Invalid preview asset path");
+		}
+		String[] segments = normalized.split("/");
+		for (String seg : segments) {
+			if (seg.isEmpty() || ".".equals(seg) || "..".equals(seg) || ".git".equalsIgnoreCase(seg)) {
+				throw new IllegalArgumentException("Preview path contains forbidden segment");
+			}
+		}
+		String leaf = segments[segments.length - 1].toLowerCase(Locale.ROOT);
+		if (leaf.startsWith(".env") || leaf.endsWith(".pem") || leaf.endsWith(".key") || leaf.endsWith(".p12")) {
+			throw new IllegalArgumentException("Access to sensitive credential files in preview is forbidden");
+		}
+		return String.join("/", segments);
+	}
+
+	private byte[] runGitBytes(Path workDir, Path gitHome, String... args) {
+		List<String> cmd = new ArrayList<>(args.length + 1);
+		cmd.add(gitBinary);
+		cmd.addAll(List.of(args));
+		ProcessBuilder pb = new ProcessBuilder(cmd);
+		pb.directory(workDir.toFile());
+		CredentialSandbox.sanitizeGitEnvironment(pb.environment(), gitHome);
+		try {
+			Process process = pb.start();
+			process.getOutputStream().close();
+			byte[] outBytes = process.getInputStream().readAllBytes();
+			process.getErrorStream().readAllBytes();
+			if (!process.waitFor(GIT_TIMEOUT_SEC, TimeUnit.SECONDS)) {
+				process.destroyForcibly();
+				return null;
+			}
+			return process.exitValue() == 0 ? outBytes : null;
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while running git command", ex);
+		} catch (IOException ex) {
+			throw new UncheckedIOException("Could not execute git", ex);
+		}
 	}
 
 	private GitResult runGit(Path workDir, Path gitHome, String... args) {

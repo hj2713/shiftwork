@@ -758,6 +758,57 @@ class TaskController {
 		UUID actingAgentId
 	) {}
 
+	record ApproveAndMergeRequest(
+		UUID workProductId,
+		@Size(max = 500) @Pattern(regexp = "[^\\x00]*") String commitMessage,
+		@Size(max = 8000) @Pattern(regexp = "[^\\x00]*") String note,
+		@Size(max = 64) String expectedHeadCommitSha,
+		Integer expectedContractVersion,
+		Boolean markTaskDone
+	) {}
+
+	record RequestChangesBody(
+		@Size(max = 8000) @Pattern(regexp = "[^\\x00]*") String note,
+		UUID runId,
+		UUID workProductId
+	) {}
+
+	@PostMapping("/{taskId}/approve-and-merge")
+	TaskWorkProductService.ApproveAndMergeResult approveAndMerge(@AuthenticationPrincipal AuthenticatedUser user,
+		@PathVariable UUID companyId, @PathVariable UUID taskId,
+		@Valid @RequestBody(required = false) ApproveAndMergeRequest body) {
+		if (workProducts == null) throw ApiException.notFound();
+		return workProducts.approveAndMerge(
+			user,
+			companyId,
+			taskId,
+			body == null ? null : body.workProductId(),
+			body == null ? null : body.commitMessage(),
+			body == null ? null : body.note(),
+			body == null ? null : body.expectedHeadCommitSha(),
+			body == null ? null : body.expectedContractVersion(),
+			body == null ? null : body.markTaskDone()
+		);
+	}
+
+	@PostMapping("/{taskId}/request-changes")
+	@ResponseStatus(HttpStatus.CREATED)
+	TaskReviewDecision requestChanges(@AuthenticationPrincipal AuthenticatedUser user,
+		@PathVariable UUID companyId, @PathVariable UUID taskId,
+		@Valid @RequestBody(required = false) RequestChangesBody body) {
+		if (reviews == null) throw ApiException.notFound();
+		return reviews.submitHumanDecision(
+			user,
+			companyId,
+			taskId,
+			TaskReviewOutcome.CHANGES_REQUESTED,
+			body == null ? null : body.note(),
+			body == null ? null : body.runId(),
+			body == null ? null : body.workProductId(),
+			null
+		);
+	}
+
 	@GetMapping({"/{taskId}/reviews", "/{taskId}/review-decisions"})
 	List<TaskReviewDecision> listReviews(@AuthenticationPrincipal AuthenticatedUser user,
 		@PathVariable UUID companyId, @PathVariable UUID taskId) {

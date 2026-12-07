@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  fetchCompanyConnections, fetchMyConnections, fetchRun, fetchRuntimeEngines, resolveAgentConnection, runAgentTest,
+  fetchCloudEligibility, fetchCompanyConnections, fetchMyConnections, fetchRun, fetchRuntimeEngines, resolveAgentConnection, runAgentTest,
   updateAgent, verifyConnection, type AgentChanges,
 } from './api'
 import { providerLabels } from './ConnectionSettings'
@@ -180,6 +180,8 @@ function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
             : engine.requiresLocalRunner ? 'Requires local runner'
               : engine.availableOnServer ? 'Available on server' : 'Unavailable on server'} />
         </div>}
+        {effective && <ExecutionLocation token={token} companyId={companyId} authKind={effective.authKind}
+          paired={Boolean(effective.runnerId)} />}
         {authMismatch && <p className="work-warning">This engine does not support the selected connection’s authentication. Choose another engine or connection.</p>}
         <div className="work-fields">
           <label>Model{modelsForConnection.length ? <select value={model} onChange={(event) => setModel(event.target.value)}>
@@ -211,6 +213,32 @@ function ExecutionForm({ token, companyId, agent, onSaved, resolution }: {
       <div><button className="primary-button" disabled={action.busy || authMismatch || (needsConnections && !selected)}>Save execution settings</button></div>
     </form>
   </section>
+}
+
+function ExecutionLocation({ token, companyId, authKind, paired }: {
+  token: string; companyId: string; authKind: ConnectionAuthKind; paired: boolean
+}) {
+  const eligibility = useResource(useCallback((signal) =>
+    fetchCloudEligibility(token, companyId, authKind, signal), [token, companyId, authKind]))
+  const localOnly = isPairedSubscription(authKind)
+  const cloudAllowed = !localOnly && eligibility.state.status === 'ready'
+    && eligibility.state.data.authKind === authKind && eligibility.state.data.cloudSandboxAllowed
+
+  return <div className="work-stack">
+    <h3>Execution location</h3>
+    <div className="work-actions">
+      {paired && <Badge value="Local paired runner" />}
+      <Badge value={cloudAllowed ? 'Cloud-eligible connection' : localOnly ? 'Cloud unavailable' : 'Cloud eligibility'} />
+    </div>
+    {localOnly ? <p className="work-meta">This subscription requires a paired local runner.</p>
+      : eligibility.state.status === 'loading' ? <p className="work-meta" role="status">Checking Shiftwork Cloud Sandbox eligibility…</p>
+        : eligibility.state.status === 'error' ? <div className="work-actions">
+          <p className="work-meta">Cloud eligibility is unavailable.</p>
+          <button type="button" className="action-button" onClick={eligibility.reload}>Retry eligibility check</button>
+        </div> : <p className="work-meta">{cloudAllowed
+          ? 'This authentication can be used with a Shiftwork Cloud Sandbox.'
+          : 'This connection is ineligible for Shiftwork Cloud Sandbox execution.'}</p>}
+  </div>
 }
 
 function HeartbeatForm({ token, companyId, agent, onSaved }: {

@@ -94,4 +94,21 @@ public interface ExecutionWorkspaceManager {
 		String targetBranch, String commitMessage, String taskKey) {
 		throw new UnsupportedOperationException("Branch merge is not supported by this workspace manager");
 	}
+
+	default byte[] readRunFile(UUID companyId, UUID runId, String refOrBranch, String relativePath) {
+		return null;
+	}
+
+	default String writeCompanyFile(UUID companyId, String companyName, String defaultBranch,
+		String relativePath, String content, String commitMessage) {
+		throw new UnsupportedOperationException("Company file writing is not supported by this workspace manager");
+	}
+
+	default String writeWorktreeSnapshot(UUID companyId, UUID runId) {
+		throw new UnsupportedOperationException("Worktree snapshot is not supported by this workspace manager");
+	}
+
+	default void restoreWorktreeSnapshot(UUID companyId, UUID runId, String treeSha) {
+		throw new UnsupportedOperationException("Worktree snapshot restore is not supported by this workspace manager");
+	}
 }

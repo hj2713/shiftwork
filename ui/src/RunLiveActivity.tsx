@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { streamRunEvents } from './api'
 import type { RunStatus, RunStreamEvent, RuntimePhase, TaskRun } from './types'
+import { RunProgressHistory } from './RunProgressHistory'
 import { RunApprovals } from './RunApprovals'
+import { ReadOnlyPreparation } from './Phase4RunControls'
 import { RunSpillLog, spillSize } from './RunSpillLog'
 import { Badge, labelFor } from './WorkspaceControls'
 
@@ -51,7 +53,8 @@ function mergeStep(steps: Map<string, Step>, event: ToolEvent) {
 
 type ActivityProps = {
   token: string; companyId: string
-  run: Pick<TaskRun, 'id' | 'status' | 'outputText' | 'runtimePhase' | 'pendingApprovalId'>
+  run: Pick<TaskRun, 'id' | 'status' | 'outputText' | 'runtimePhase' | 'pendingApprovalId'> &
+    Partial<Pick<TaskRun, 'cancelRequested'>>
   onTerminal?: () => void
   includeHistory?: boolean
 }
@@ -69,7 +72,7 @@ function RunActivity({ token, companyId, run, onTerminal, includeHistory = false
   const [state, setState] = useState<'Connecting' | 'Streaming' | 'Reconnecting' | 'Completed' | 'Unavailable'>('Connecting')
   const [lifecycle, setLifecycle] = useState<Extract<RunStreamEvent, { type: 'run.status' | 'run.started' }>>()
   const [approvalId, setApprovalId] = useState<string>()
-  const [decisionNotice, setDecisionNotice] = useState('')
+  const [decisionNotice, setDecisionNotice] = useState<{ approvalId?: string; message: string }>()
   const [events, setEvents] = useState<Delta[]>([])
   const [steps, setSteps] = useState<Map<string, Step>>(() => new Map())
   const [final, setFinal] = useState<Extract<RunStreamEvent, { type: 'run.completed' }>>()
@@ -97,7 +100,7 @@ function RunActivity({ token, companyId, run, onTerminal, includeHistory = false
           terminal.current?.()
         } else if (event.type === 'run.status' || event.type === 'run.started') {
           setLifecycle(event)
-          if (event.type === 'run.status' && event.approvalId) setApprovalId(event.approvalId)
+          setApprovalId(event.type === 'run.status' ? event.approvalId : undefined)
         } else if (event.type === 'run.delta') {
           setEvents((previous) => previous.some((item) => item.sequence === event.sequence && item.text === event.text)
             ? previous : [...previous, event].sort((a, b) => a.sequence - b.sequence))
@@ -111,7 +114,7 @@ function RunActivity({ token, companyId, run, onTerminal, includeHistory = false
   const streamed = events.map((event) => event.text).join('')
   const output = final?.outputText ?? (terminalRun ? run.outputText ?? streamed : streamed || run.outputText)
   const observedStatus = terminalRun ? run.status : lifecycle?.status ?? run.status
-  const awaitingApproval = observedStatus === 'AWAITING_APPROVAL' && state !== 'Completed'
+  const awaitingApproval = observedStatus === 'AWAITING_APPROVAL' && state !== 'Completed' && !run.cancelRequested
   const phase = terminalRun || finished.has(observedStatus) ? undefined
     : lifecycle?.runtimePhase ?? (observedStatus === run.status ? run.runtimePhase : undefined)
   const requestId = approvalId ?? run.pendingApprovalId ?? undefined
@@ -143,9 +146,12 @@ function RunActivity({ token, companyId, run, onTerminal, includeHistory = false
         setRetry((attempt) => attempt + 1)
       }}>Reconnect live stream</button>}
     </div>}
-    {decisionNotice && <p role="status">{decisionNotice}</p>}
+    <RunProgressHistory token={token} companyId={companyId} runId={id} live={streamable && state !== 'Completed'} />
+    {decisionNotice && <p role="status">{decisionNotice.message}</p>}
+    {awaitingApproval && (!decisionNotice || decisionNotice.approvalId !== requestId) && <ReadOnlyPreparation key={`prep-${requestId ?? id}`}
+      token={token} companyId={companyId} runId={id} approvalId={requestId} />}
     {awaitingApproval && <RunApprovals key={requestId ?? id} token={token} companyId={companyId}
-      runId={id} approvalId={requestId} onDecision={setDecisionNotice} />}
+      runId={id} approvalId={requestId} onDecision={(message) => setDecisionNotice({ approvalId: requestId, message })} />}
     {groups.length > 0 && <ol className="work-list run-steps" aria-label="Run steps">{groups.map(({ key, category, entries }) =>
       <li className="work-panel work-stack" key={key}>
         <h4>{category}</h4>

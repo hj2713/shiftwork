@@ -6,6 +6,7 @@ import { renderActorMentions } from './ChatAgentMention'
 import { ChatMarkdownLink, chatMarkdownPlugins } from './ChatMarkdown'
 import { ChatVisualContent, isSupportedChatPart } from './ChatVisualContent'
 import { chatPath } from './router'
+import { ThreadSubscriptionPill } from './Phase4Context'
 import { TaskClarificationCard } from './TaskClarificationCard'
 import {
   activityFieldLabel, actorTypeLabel, agentMentionSlug, formatCooldownRemaining,
@@ -414,6 +415,8 @@ export function TaskBlackboard({
         </div>
       </div>
 
+      <ThreadSubscriptionPill token={token} companyId={companyId} scope="tasks" id={task.id}
+        agents={agents} live={sending || Boolean(task.activeRunId) || liveRuns.length > 0} revision={refreshTrigger} />
       {loading && <p role="status" className="work-meta">Loading task stream…</p>}
       {Boolean(error) && <LoadError error={error} onRetry={reload} />}
 

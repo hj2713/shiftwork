@@ -5,6 +5,8 @@ import com.shiftwork.domain.AcpModels.RunSpillPage;
 import com.shiftwork.domain.ApprovalModels.ApprovalActionKind;
 import com.shiftwork.domain.ApprovalModels.ApprovalRequest;
 import com.shiftwork.domain.TaskPriority;
+import com.shiftwork.domain.VerificationModels.RunVerificationRecord;
+import com.shiftwork.run.RunVerificationService.IncomingWebPreviewResult;
 import com.shiftwork.security.AgentToolPrincipal;
 import com.shiftwork.task.AgentTaskToolService;
 import com.shiftwork.task.AgentTaskToolService.AgentTaskContextView;
@@ -136,6 +138,71 @@ class McpBridgeController {
 			input == null ? "" : input.query(),
 			input == null ? null : input.maxResults()
 		);
+	}
+
+	@PostMapping("/verify-web-preview")
+	@ResponseStatus(HttpStatus.CREATED)
+	RunVerificationRecord verifyWebPreview(@AuthenticationPrincipal AgentToolPrincipal principal,
+		@RequestBody IncomingWebPreviewResult input) {
+		return service.recordWebPreviewVerification(principal, input);
+	}
+
+	record SyncFeatureMilestonesMcpRequest(
+		@Size(max = 255) String initScriptPath,
+		@NotNull @Size(max = 200) java.util.List<com.shiftwork.database.repository.Phase4HarnessRepository.FeatureMilestoneInput> items
+	) {}
+
+	@PostMapping("/sync-milestones")
+	com.shiftwork.domain.Phase4HarnessModels.FeatureMilestoneProgress syncMilestones(
+		@AuthenticationPrincipal AgentToolPrincipal principal,
+		@Valid @RequestBody SyncFeatureMilestonesMcpRequest input
+	) {
+		return service.syncFeatureMilestones(principal, input.initScriptPath(), input.items());
+	}
+
+	record MemoryRecallMcpRequest(String query, Integer limit) {}
+	record MemoryWriteMcpRequest(
+		com.shiftwork.domain.Phase5HarnessModels.MemoryTier tier,
+		com.shiftwork.domain.Phase5HarnessModels.MemoryScope scope,
+		@NotBlank String memoryKey,
+		String title,
+		@NotBlank String content,
+		java.util.List<String> tags,
+		Integer importance
+	) {}
+	record SkillSaveMcpRequest(
+		@NotBlank String slug,
+		String title,
+		String summary,
+		@NotBlank String skillMarkdown,
+		java.util.List<String> triggerKeywords
+	) {}
+
+	@PostMapping("/memory-recall")
+	McpBridgeService.MemoryRecallResult recallMemory(
+		@AuthenticationPrincipal AgentToolPrincipal principal,
+		@RequestBody(required = false) MemoryRecallMcpRequest input
+	) {
+		return service.recallMemory(principal, input == null ? "" : input.query(), input == null ? 8 : input.limit());
+	}
+
+	@PostMapping("/memory-write")
+	com.shiftwork.domain.Phase5HarnessModels.MemoryRecord writeMemory(
+		@AuthenticationPrincipal AgentToolPrincipal principal,
+		@Valid @RequestBody MemoryWriteMcpRequest input
+	) {
+		return service.writeMemory(principal, input.tier(), input.scope(), input.memoryKey(),
+			input.title(), input.content(), input.tags(), input.importance());
+	}
+
+	@PostMapping("/skill-save")
+	@ResponseStatus(HttpStatus.CREATED)
+	com.shiftwork.domain.Phase5HarnessModels.LearnedSkill saveSkill(
+		@AuthenticationPrincipal AgentToolPrincipal principal,
+		@Valid @RequestBody SkillSaveMcpRequest input
+	) {
+		return service.saveSkill(principal, input.slug(), input.title(), input.summary(),
+			input.skillMarkdown(), input.triggerKeywords());
 	}
 
 	private static String extractToken(HttpServletRequest request) {

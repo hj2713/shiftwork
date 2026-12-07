@@ -1,0 +1,22 @@
+# Canonical AI context ignore file (symlinked by .geminiignore and .claudeignore)
+# Keeps agents from burning tokens on build outputs, runtime data, and giant reference/diagram blobs.
+
+# Build & dependency outputs
+**/node_modules/
+**/dist/
+**/build/
+**/bin/
+**/.gradle/
+**/.vite/
+
+# Local runtime storage & logs (20k+ files)
+backend/data/
+.run/
+*.log
+
+# Large generated/binary/reference blobs (read only when explicitly asked)
+architecture/*.excalidraw
+docs/reference/PAPERCLIP-BASELINE.md
+docs/index.html
+sites/shiftwork/dist/
+runner/Shiftwork Helper.app/

@@ -59,10 +59,41 @@ class RunController {
 		return runs.get(user, companyId, runId);
 	}
 
+	record SteerRequest(
+		@jakarta.validation.constraints.NotBlank @Size(max = 16000) @Pattern(regexp = "[^\\x00]*") String guidance
+	) {}
+
+	record StopRequest(
+		Boolean preserveWorktree,
+		@Size(max = 500) @Pattern(regexp = "[^\\x00]*") String reason
+	) {}
+
 	@PostMapping({"/api/runs/{runId}/cancel", "/api/companies/{companyId}/runs/{runId}/cancel"})
 	TaskRun cancel(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable(required = false) UUID companyId,
 		@PathVariable UUID runId) {
 		return runs.cancel(user, companyId, runId);
+	}
+
+	@PostMapping({"/api/runs/{runId}/steer", "/api/companies/{companyId}/runs/{runId}/steer"})
+	com.shiftwork.domain.Phase4HarnessModels.SteeringCommand steer(
+		@AuthenticationPrincipal AuthenticatedUser user,
+		@PathVariable(required = false) UUID companyId,
+		@PathVariable UUID runId,
+		@Valid @RequestBody SteerRequest input
+	) {
+		return runs.steerRun(user, companyId, runId, input.guidance());
+	}
+
+	@PostMapping({"/api/runs/{runId}/stop", "/api/companies/{companyId}/runs/{runId}/stop"})
+	TaskRun stop(
+		@AuthenticationPrincipal AuthenticatedUser user,
+		@PathVariable(required = false) UUID companyId,
+		@PathVariable UUID runId,
+		@Valid @RequestBody(required = false) StopRequest input
+	) {
+		boolean preserve = input == null || input.preserveWorktree() == null || input.preserveWorktree();
+		String reason = input == null ? null : input.reason();
+		return runs.stopRun(user, companyId, runId, preserve, reason);
 	}
 
 	@GetMapping({"/api/agents/{agentId}/runs", "/api/companies/{companyId}/agents/{agentId}/runs"})

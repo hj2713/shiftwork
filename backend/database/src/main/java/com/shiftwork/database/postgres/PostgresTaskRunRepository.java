@@ -1131,9 +1131,29 @@ class PostgresTaskRunRepository implements TaskRunRepository {
 			""", companyId, taskId, agentId, agentId);
 		if (rowOpt.isEmpty()) return Optional.empty();
 		Record row = rowOpt.get();
-		UUID runId = row.get(0, UUID.class);
-		ConnectionAuthKind authKind = row.get(1, ConnectionAuthKind.class);
-		JSONB payloadJson = row.get(2, JSONB.class);
+		return appendContextToRunRow(companyId, row.get(0, UUID.class),
+			row.get(1, ConnectionAuthKind.class), row.get(2, JSONB.class), heading, extraText);
+	}
+
+	@Override
+	public Optional<UUID> appendContextToQueuedRun(UUID companyId, UUID runId, String heading, String extraText) {
+		if (extraText == null || extraText.isBlank()) return Optional.empty();
+		var rowOpt = db.fetchOptional("""
+			select r.id, r.auth_kind, r.packet_payload
+			  from shiftwork_work.task_runs r
+			 where r.company_id = ? and r.id = ?
+			   and r.status in ('QUEUED', 'QUEUED_NO_CONNECTION', 'AWAITING_LOCAL_RUNNER', 'AWAITING_MANUAL', 'AWAITING_APPROVAL')
+			   and r.packet_payload is not null
+			 for update of r
+			""", companyId, runId);
+		if (rowOpt.isEmpty()) return Optional.empty();
+		Record row = rowOpt.get();
+		return appendContextToRunRow(companyId, row.get(0, UUID.class),
+			row.get(1, ConnectionAuthKind.class), row.get(2, JSONB.class), heading, extraText);
+	}
+
+	private Optional<UUID> appendContextToRunRow(UUID companyId, UUID runId, ConnectionAuthKind authKind,
+		JSONB payloadJson, String heading, String extraText) {
 		if (payloadJson == null || payloadJson.data() == null) return Optional.empty();
 		String addition = "\n\n## " + (heading == null || heading.isBlank() ? "Task Update" : heading.strip())
 			+ "\n\n" + extraText.strip();

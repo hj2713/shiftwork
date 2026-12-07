@@ -229,7 +229,8 @@ async function runCodex(run, signal, env, { cwd } = {}) {
   const workDir = cwd || sandbox.workDir
   try {
     return await new Promise((resolve, reject) => {
-      const args = ['exec', ...codexCredentialArgs(env), '--ignore-user-config', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
+      const sandboxMode = run.acp?.allowWorkspaceWrite === false ? 'read-only' : 'workspace-write'
+      const args = ['exec', ...codexCredentialArgs(env), '--ignore-user-config', '--skip-git-repo-check', '--ephemeral', '--sandbox', sandboxMode,
         '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'multi_agent',
         '-c', 'web_search="disabled"', '--json', '-']
       const child = spawn('codex', args, {
@@ -275,7 +276,7 @@ async function runCodex(run, signal, env, { cwd } = {}) {
 
 export async function executeRun(run, signal, {
   env = process.env, call = fetch, codex = runCodex, detect = detectProviders,
-  cwd, client, onEvent, commandOverride, acp = true,
+  cwd, client, onEvent, registerSteer, commandOverride, acp = true,
 } = {}) {
   try {
     let result
@@ -288,7 +289,7 @@ export async function executeRun(run, signal, {
           throw new ProviderFailure('AUTH_EXPIRED', 'Sign into ChatGPT in the local Codex CLI before running this task.')
         }
       }
-      result = await runAcpSession(run, signal, { env, cwd, client, onEvent, commandOverride })
+      result = await runAcpSession(run, signal, { env, cwd, client, onEvent, registerSteer, commandOverride })
     } else if (run.authKind === 'LOCAL_CHATGPT_SUBSCRIPTION' && run.provider === 'OPENAI') {
       if (!detect(env).supportedAuthKinds.includes('LOCAL_CHATGPT_SUBSCRIPTION')) {
         throw new ProviderFailure('AUTH_EXPIRED', 'Sign into ChatGPT in the local Codex CLI before running this task.')

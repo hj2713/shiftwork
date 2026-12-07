@@ -3,6 +3,8 @@ import {
   ApiError, cancelRun, createTask, createTaskLabel, fetchAgents, fetchCompanyMembers, fetchDocs,
   fetchRun, fetchTask, fetchTaskLabels, fetchTaskTypes, submitManualHandoff, updateTask,
 } from './api'
+import { RunDeliverableReview } from './DeliverableReview'
+import { ActiveRunControls, MilestoneChecklist, supportsRunControls } from './Phase4RunControls'
 import { RunLiveActivity } from './RunLiveActivity'
 import { RunWorkspaceStatus } from './RunWorkspaceStatus'
 import { runAuthModeLabel } from './connectionPresentation'
@@ -34,6 +36,9 @@ export function isTerminal(status: RunStatus) {
 export function RunFailure({ run }: { run: TaskRun }) {
   if (run.failureKind === 'AUTH_EXPIRED' || run.failureKind === 'RUNNER_OFFLINE') return null
   if (!run.failureKind && !run.failureMessage) return null
+  if (run.failureKind === 'WATCHDOG_HALTED') return <p role="status">The Progress Watchdog stopped this run.</p>
+  if (run.failureKind === 'QUOTA_EXHAUSTED') return <p role="status">Provider quota exhausted.</p>
+  if (run.failureKind === 'RATE_LIMITED_WINDOW') return <p role="status">The provider temporarily limited this connection.</p>
   const message = run.failureMessage
   // Some legacy workspace failures contain diagnostic paths.
   const safeMessage = message && !/(?:^|[\s"'=])(?:\/(?:[^/\s]+\/)|[A-Za-z]:[/\\])/.test(message) ? message : null
@@ -591,6 +596,7 @@ export function RunDetailDialog({ token, companyId, runId, initial, onClose, onC
 }) {
   const { run, current, refreshError, refresh } = useRunSnapshot(token, companyId, runId, initial, onChanged)
   const action = useAction()
+  const [reviewingDeliverable, setReviewingDeliverable] = useState(false)
   const cancelRequested = current?.cancelRequested === true
   const authMode = current && runAuthModeLabel(current)
 
@@ -618,6 +624,20 @@ export function RunDetailDialog({ token, companyId, runId, initial, onClose, onC
           <RunFailure run={current} />
           <RunWorkspaceStatus run={current} />
           <RunRemediation run={current} companyId={companyId} />
+          {current.status !== 'AWAITING_MANUAL' &&
+            <MilestoneChecklist token={token} companyId={companyId} runId={current.id} live={!isTerminal(current.status)} />}
+          {supportsRunControls(current.status) &&
+            <ActiveRunControls key={`controls-${current.id}`} token={token} companyId={companyId} run={current}
+              onStopped={(updated) => { run.setData(updated); onChanged?.() }} />}
+          {current.taskId && current.workspace?.runBranch === `shiftwork/run/${current.id}` && isTerminal(current.status) && (
+            <div><button type="button" className="action-button" onClick={() => setReviewingDeliverable(true)}>
+              Review deliverable
+            </button></div>
+          )}
+          {reviewingDeliverable && current.taskId && (
+            <RunDeliverableReview token={token} companyId={companyId} taskId={current.taskId} runId={current.id}
+              onClose={() => { setReviewingDeliverable(false); refresh() }} onChanged={() => onChanged?.()} />
+          )}
           <RunLiveActivity key={current.id} token={token} companyId={companyId} run={current} includeHistory />
           {current.status === 'AWAITING_MANUAL' && (current.manualHandoffPacket
             ? (
@@ -638,7 +658,7 @@ export function RunDetailDialog({ token, companyId, runId, initial, onClose, onC
                 <button type="button" className="action-button" onClick={run.reload}>Reload run</button>
               </p>
             ))}
-          {!isTerminal(current.status) && (
+          {!isTerminal(current.status) && !supportsRunControls(current.status) && (
             <div className="work-actions">
               <button
                 className="action-button"
@@ -667,10 +687,16 @@ export function ActiveTaskRun({ token, companyId, runId, status, onTerminal }: {
   const { current, run, refreshError, refresh } = useRunSnapshot(token, companyId, runId)
   const onFinish = useRef(onTerminal)
   onFinish.current = onTerminal
+  const reported = useRef(false)
+  const reportTerminal = useCallback(() => {
+    if (reported.current) return
+    reported.current = true
+    onFinish.current()
+  }, [])
   const nextStatus = current?.status
   useEffect(() => {
-    if (nextStatus === 'AWAITING_MANUAL' || (nextStatus && isTerminal(nextStatus) && status === 'QUEUED_NO_CONNECTION')) onFinish.current()
-  }, [nextStatus, status])
+    if (nextStatus === 'AWAITING_MANUAL' || (nextStatus && isTerminal(nextStatus))) reportTerminal()
+  }, [nextStatus, reportTerminal])
   const active = current ?? { id: runId, status, outputText: null }
   const authMode = current && runAuthModeLabel(current)
   return (
@@ -684,7 +710,10 @@ export function ActiveTaskRun({ token, companyId, runId, status, onTerminal }: {
       </div>
       {(run.state.status === 'error' || refreshError) && <RunRefreshError onRetry={refresh} />}
       {current && <><RunFailure run={current} /><RunWorkspaceStatus run={current} /><RunRemediation run={current} companyId={companyId} /></>}
-      <RunLiveActivity key={active.id} token={token} companyId={companyId} run={active} onTerminal={onTerminal} />
+      <MilestoneChecklist token={token} companyId={companyId} runId={runId} live={!isTerminal(active.status)} />
+      {current && supportsRunControls(current.status) &&
+        <ActiveRunControls key={`controls-${current.id}`} token={token} companyId={companyId} run={current} onStopped={run.setData} />}
+      <RunLiveActivity key={active.id} token={token} companyId={companyId} run={active} onTerminal={reportTerminal} />
     </section>
   )
 }
@@ -700,7 +729,7 @@ function RunRefreshError({ onRetry }: { onRetry: () => void }) {
 
 function useRunSnapshot(token: string, companyId: string, runId: string, initial?: TaskRun, onChanged?: (next: TaskRun) => void) {
   const run = useResource(useCallback((signal) => fetchRun(token, companyId, runId, signal), [token, companyId, runId]))
-  const current = run.state.status === 'ready' ? run.state.data : initial
+  const current = run.state.status === 'ready' ? run.state.data : initial?.id === runId ? initial : undefined
   const [refreshError, setRefreshError] = useState(false)
   const changed = useRef(onChanged)
   changed.current = onChanged

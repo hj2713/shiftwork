@@ -57,6 +57,10 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 	private final OutputRedactor redactor;
 	private final JsonMapper json;
 	private final ObjectProvider<TaskWakeupService> wakeupServiceProvider;
+	@Autowired(required = false)
+	private EventFilterService eventFilter;
+	@Autowired(required = false)
+	private com.shiftwork.run.Phase4HarnessService phase4Harness;
 
 	private final ConcurrentHashMap<UUID, ChatRunContext> runContextCache = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<UUID, CopyOnWriteArrayList<RunLogEntry>> logBuffers = new ConcurrentHashMap<>();
@@ -105,9 +109,41 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 			}
 		}
 
-		List<ChatParticipantAgent> targets = mentions.resolveHumanTargets(thread, body, targetAgentIds);
+		EventFilterService.FilterOutcome filterOutcome = eventFilter != null
+			? eventFilter.evaluateHumanMessage(companyId, thread, body, targetAgentIds)
+			: null;
+		List<ChatParticipantAgent> targets = filterOutcome != null
+			? filterOutcome.targetAgents()
+			: mentions.resolveHumanTargets(thread, body, targetAgentIds);
 		ChatMessage userMessage = chat.appendHumanMessage(companyId, threadId, ownerId, body, replyToMessageId);
 		streams.emitMessage(threadId, userMessage);
+
+		if (phase4Harness != null) {
+			phase4Harness.linkEntities(companyId,
+				com.shiftwork.domain.Phase4HarnessModels.EntityLinkType.THREAD, threadId.toString(),
+				com.shiftwork.domain.Phase4HarnessModels.EntityLinkType.MESSAGE, userMessage.id().toString(),
+				"CONTAINS_MESSAGE", Map.of(),
+				com.shiftwork.domain.Phase4HarnessModels.EntityActorType.USER, ownerId);
+		}
+		if (filterOutcome != null && filterOutcome.action() == com.shiftwork.domain.Phase4HarnessModels.RouterAction.IGNORE) {
+			if (phase4Harness != null) {
+				phase4Harness.recordRouterDecision(companyId, threadId, thread.taskId(), userMessage.id(),
+					filterOutcome.stage(), filterOutcome.action(), null, null,
+					filterOutcome.reason(), filterOutcome.llmInvoked(), filterOutcome.latencyMs());
+			}
+			return new PostChatMessageResponse(userMessage, List.of());
+		}
+		if (filterOutcome != null && filterOutcome.action() == com.shiftwork.domain.Phase4HarnessModels.RouterAction.ANSWER_DIRECTLY) {
+			String directReply = buildDirectRouterReply(companyId, thread);
+			ChatMessage replyMsg = chat.appendSystemMessage(companyId, threadId, userMessage.id(), null, 0, directReply);
+			streams.emitMessage(threadId, replyMsg);
+			if (phase4Harness != null) {
+				phase4Harness.recordRouterDecision(companyId, threadId, thread.taskId(), userMessage.id(),
+					filterOutcome.stage(), filterOutcome.action(), null, null,
+					filterOutcome.reason(), filterOutcome.llmInvoked(), filterOutcome.latencyMs());
+			}
+			return new PostChatMessageResponse(userMessage, List.of());
+		}
 
 		List<ChatTriggeredRun> triggered = new ArrayList<>();
 		TaskWakeupService wakeupService = (thread.threadKind() == ChatThreadKind.TASK_THREAD && thread.taskId() != null
@@ -119,22 +155,46 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 				streams.emitMessage(threadId, note);
 				continue;
 			}
+			UUID triggeredRunId = null;
 			if (wakeupService != null) {
 				var outcome = wakeupService.evaluateAndScheduleWakeup(
 					companyId, thread.taskId(), target.id(), TaskWakeupReason.MENTION,
 					TaskActorType.USER, ownerId, null, userMessage.id(), null, null,
 					null, null, 0, "chat:" + userMessage.id() + ":" + target.id(), body, true);
 				if (outcome.triggeredRunId() != null) {
-					var run = runs.get(user, companyId, outcome.triggeredRunId());
+					triggeredRunId = outcome.triggeredRunId();
+					var run = runs.get(user, companyId, triggeredRunId);
 					triggered.add(new ChatTriggeredRun(run.id(), target.id(), target.name(), run.status(), 0,
 						findTraceId(run.id())));
 				}
-				continue;
+			} else {
+				var run = enqueueChatRun(companyId, thread, userMessage.id(), ownerId, target.id(),
+					null, null, 0, RunTrigger.CHAT, body);
+				triggeredRunId = run.id();
+				triggered.add(new ChatTriggeredRun(run.id(), target.id(), target.name(), run.status(), 0,
+					findTraceId(run.id())));
 			}
-			var run = enqueueChatRun(companyId, thread, userMessage.id(), ownerId, target.id(),
-				null, null, 0, RunTrigger.CHAT, body);
-			triggered.add(new ChatTriggeredRun(run.id(), target.id(), target.name(), run.status(), 0,
-				findTraceId(run.id())));
+			if (phase4Harness != null) {
+				com.shiftwork.domain.Phase4HarnessModels.ChannelContext chCtx = thread.threadKind() == ChatThreadKind.TASK_THREAD
+					? com.shiftwork.domain.Phase4HarnessModels.ChannelContext.TASK_LOG
+					: com.shiftwork.domain.Phase4HarnessModels.ChannelContext.CHAT_CHANNEL;
+				var sub = phase4Harness.subscribe(companyId, threadId, thread.taskId(), target.id(),
+					triggeredRunId, null, null,
+					com.shiftwork.domain.Phase4HarnessModels.SubscriptionMode.ACTIVE, chCtx, null);
+				if (triggeredRunId != null) {
+					phase4Harness.touchSubscriptionWoken(sub.id(), triggeredRunId);
+					phase4Harness.linkEntities(companyId,
+						com.shiftwork.domain.Phase4HarnessModels.EntityLinkType.THREAD, threadId.toString(),
+						com.shiftwork.domain.Phase4HarnessModels.EntityLinkType.RUN, triggeredRunId.toString(),
+						"DISPATCHED_RUN", Map.of("agentId", target.id().toString()),
+						com.shiftwork.domain.Phase4HarnessModels.EntityActorType.SYSTEM, null);
+				}
+				if (filterOutcome != null) {
+					phase4Harness.recordRouterDecision(companyId, threadId, thread.taskId(), userMessage.id(),
+						filterOutcome.stage(), filterOutcome.action(), target.id(), triggeredRunId,
+						filterOutcome.reason(), filterOutcome.llmInvoked(), filterOutcome.latencyMs());
+				}
+			}
 		}
 		return new PostChatMessageResponse(userMessage, List.copyOf(triggered));
 	}
@@ -522,5 +582,25 @@ public class ChatRunOrchestrator implements RunLifecycleListener {
 	private UUID findTraceId(UUID runId) {
 		var cached = runContextCache.get(runId);
 		return cached != null ? cached.traceId() : runId;
+	}
+
+	private String buildDirectRouterReply(UUID companyId, ChatThreadSummary thread) {
+		List<String> parts = new ArrayList<>();
+		long activeAgents = thread.participantAgents() == null ? 0L
+			: thread.participantAgents().stream().filter(p -> p.status() == AgentStatus.ACTIVE).count();
+		parts.add("Router status: " + countLabel((int) activeAgents, "active participant"));
+		if (phase4Harness != null) {
+			var subs = phase4Harness.findActiveSubscriptions(companyId, thread.id(), thread.taskId());
+			if (!subs.isEmpty()) {
+				parts.add(countLabel(subs.size(), "active thread subscription"));
+			}
+			if (thread.taskId() != null) {
+				var progress = phase4Harness.getTaskMilestones(companyId, thread.taskId());
+				if (progress.total() > 0) {
+					parts.add("milestones " + progress.passed() + "/" + progress.total() + " passed");
+				}
+			}
+		}
+		return String.join(" · ", parts) + ". Mention an agent with @name to delegate a worker run.";
 	}
 }

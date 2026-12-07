@@ -54,8 +54,7 @@ public final class AcpEngineRegistry {
 			List.of(ConnectionAuthKind.SERVER_API_KEY, ConnectionAuthKind.LOCAL_API_KEY,
 				ConnectionAuthKind.LOCAL_CHATGPT_SUBSCRIPTION, ConnectionAuthKind.CLOUD_SIWC_OAUTH),
 			List.of(
-				new EngineSpec.BinaryCandidate("codex-acp", List.of()),
-				new EngineSpec.BinaryCandidate("codex", List.of("--acp"))
+				new EngineSpec.BinaryCandidate("codex-acp", List.of())
 			),
 			true,
 			false

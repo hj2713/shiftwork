@@ -1,8 +1,9 @@
 import { useId, useState } from 'react'
 import { createTaskWorkProduct, updateTaskWorkProduct } from './api'
+import { DeliverableReview, isManagedRunBranch } from './DeliverableReview'
 import { workProductStatusLabel, workProductStatusTone, workProductTypeLabel } from './TaskHelpers'
 import type { TaskDetail, TaskWorkProduct, TaskWorkProductProvider, TaskWorkProductType } from './types'
-import { ActionError, Badge, codeDate, LoadError, useAction } from './WorkspaceControls'
+import { ActionError, Badge, codeDate, Dialog, LoadError, useAction } from './WorkspaceControls'
 
 const attachableTypes: Array<{ value: TaskWorkProductType; label: string }> = [
   { value: 'PULL_REQUEST', label: 'Pull request' },
@@ -64,6 +65,8 @@ export function TaskWorkProductsPanel({
   const [url, setUrl] = useState('')
   const [branchName, setBranchName] = useState('')
   const [isPrimary, setIsPrimary] = useState(false)
+  const [reviewProductId, setReviewProductId] = useState<string>()
+  const reviewProduct = products.find((product) => product.id === reviewProductId && isManagedRunBranch(product))
 
   const sortedProducts = [...products].sort((a, b) => {
     if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1
@@ -272,6 +275,11 @@ export function TaskWorkProductsPanel({
                   )}
 
                   <div className="work-actions">
+                    {isManagedRunBranch(item) && (
+                      <button type="button" className="action-button" onClick={() => setReviewProductId(item.id)}>
+                        Review deliverable
+                      </button>
+                    )}
                     {(() => {
                       const safeHref = sanitizeWorkProductUrl(item.url)
                       if (!safeHref) return null
@@ -313,6 +321,10 @@ export function TaskWorkProductsPanel({
           </ul>
         )
       )}
+      {reviewProduct && <Dialog title="Review deliverable" className="deliverable-dialog" onClose={() => setReviewProductId(undefined)}>
+        <DeliverableReview key={reviewProduct.id} token={token} companyId={companyId} taskId={task.id}
+          product={reviewProduct} onChanged={onChanged} />
+      </Dialog>}
     </section>
   )
 }

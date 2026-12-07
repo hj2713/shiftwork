@@ -42,6 +42,8 @@ class DatabaseBoundaryTest {
 		assertOnlyClassesUseRepository(TaskWakeupRepository.class, "com.shiftwork.task.TaskWakeupService");
 		assertOnlyClassesUseRepository(TaskRunRepository.class, "com.shiftwork.run.RunService");
 		assertOnlyClassesUseRepository(RunSpillRepository.class, "com.shiftwork.run.RunSpillService");
+		assertOnlyClassesUseRepository(VerificationRepository.class, "com.shiftwork.run.RunVerificationService");
+		assertOnlyClassesUseRepository(Phase4HarnessRepository.class, "com.shiftwork.run.Phase4HarnessService");
 		assertOnlyClassesUseRepository(ChatRepository.class, "com.shiftwork.chat.ChatService");
 		assertOnlyClassesUseRepository(ToolGrantRepository.class, "com.shiftwork.tools.ToolGrantService");
 		assertOnlyClassesUseRepository(CostBudgetRepository.class, "com.shiftwork.governance.CostBudgetService");
@@ -53,6 +55,16 @@ class DatabaseBoundaryTest {
 			"com.shiftwork.company.CompanyService", OwnerOnlyCompanyAuthorizer.class.getName());
 		assertOnlyClassesUseRepository(CompanyWorkspaceRepository.class,
 			"com.shiftwork.company.CompanyWorkspaceService");
+		assertOnlyClassesUseRepository(Phase5MemoryRepository.class,
+			"com.shiftwork.governance.TieredMemoryService");
+		assertOnlyClassesUseRepository(RunCheckpointRepository.class,
+			"com.shiftwork.run.RunCheckpointService");
+		assertOnlyClassesUseRepository(WatchdogInterventionRepository.class,
+			"com.shiftwork.run.RunWatchdogService");
+		assertOnlyClassesUseRepository(CloudSandboxRepository.class,
+			"com.shiftwork.run.CloudSandboxService");
+		assertOnlyClassesUseRepository(GitHubInstallationRepository.class,
+			"com.shiftwork.company.GitHubAppService");
 	}
 
 	@Test

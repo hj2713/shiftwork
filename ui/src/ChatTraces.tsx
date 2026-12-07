@@ -21,14 +21,24 @@ export function ChatAgentAvatar({ agent, id, name }: { agent?: ChatParticipantAg
 }
 
 export function ChatToolSummary({ tool }: { tool: ToolCallTraceSummary }) {
-  return <span className={'chat-tool' + (tool.allowed ? '' : ' work-badge--warning')}>
-    {['Gmail', tool.accountLabel, tool.allowed ? tool.summary : 'Access denied'].filter(Boolean).join(' · ')}
-  </span>
+  const kindLabel = tool.toolKind === 'GMAIL_READONLY' ? 'Gmail' : labelFor(tool.toolKind)
+  return <details className={'chat-tool-card' + (tool.allowed ? '' : ' chat-tool-card--denied')}>
+    <summary className={'chat-tool' + (tool.allowed ? '' : ' work-badge--warning')}>
+      <span className="chat-tool-dot" aria-hidden="true" />
+      <span>{[kindLabel, tool.accountLabel, tool.allowed ? tool.summary : 'Access denied'].filter(Boolean).join(' · ')}</span>
+    </summary>
+    <div className="chat-tool-detail">
+      <span>Action: {labelFor(tool.action)}</span>
+      {tool.accountLabel && <span>Account: {tool.accountLabel}</span>}
+      <span>Status: {tool.allowed ? 'Allowed' : 'Denied'}</span>
+    </div>
+  </details>
 }
 
-export function ChatTraces({ token, companyId, spans, agents, traceTarget }: {
+export function ChatTraces({ token, companyId, spans, agents, traceTarget, onOpenLog }: {
   token: string; companyId: string; spans: AgentTraceSpan[]; agents: ChatParticipantAgent[]
   traceTarget?: { runId: string; visit: number }
+  onOpenLog?: (span: AgentTraceSpan) => void
 }) {
   const [openLog, setOpenLog] = useState<AgentTraceSpan>()
   useEffect(() => {
@@ -72,7 +82,10 @@ export function ChatTraces({ token, companyId, spans, agents, traceTarget }: {
         </p>}
         {span.toolCallsSummary.map((tool, index) => <ChatToolSummary key={index} tool={tool} />)}
         {span.failureMessage && <p className="work-warning">{span.failureMessage}</p>}
-        {span.logAvailable && <button type="button" className="action-button" onClick={() => setOpenLog(span)}>
+        {span.logAvailable && <button type="button" className="action-button" onClick={() => {
+          if (onOpenLog) onOpenLog(span)
+          else setOpenLog(span)
+        }}>
           View execution log
         </button>}
       </article>
@@ -82,25 +95,33 @@ export function ChatTraces({ token, companyId, spans, agents, traceTarget }: {
 
   return <>
     {spans.length > 0 ? renderBranch(null) : <p className="work-meta">Agent runs will appear here.</p>}
-    {openLog && <ExecutionLog token={token} companyId={companyId} span={openLog} onClose={() => setOpenLog(undefined)} />}
+    {!onOpenLog && openLog && <ExecutionLogDialog token={token} companyId={companyId} span={openLog} onClose={() => setOpenLog(undefined)} />}
   </>
 }
 
-function ExecutionLog({ token, companyId, span, onClose }: {
-  token: string; companyId: string; span: AgentTraceSpan; onClose: () => void
+export function ExecutionLogContent({ token, companyId, span }: {
+  token: string; companyId: string; span: AgentTraceSpan
 }) {
   const resource = useResource(useCallback((signal) => fetchRunExecutionLog(token, companyId, span.runId, signal), [token, companyId, span.runId]))
-  return <Dialog title={`Execution log · ${span.agentName}`} className="trace-log-drawer" onClose={onClose}>
-    {resource.state.status === 'loading' && <p role="status">Loading execution log…</p>}
+  return <>
+    {resource.state.status === 'loading' && <p className="work-meta" role="status">Loading execution log…</p>}
     {resource.state.status === 'error' && <LoadError error={resource.state.error} onRetry={resource.reload} />}
     {resource.state.status === 'ready' && (
-      !resource.state.data.storageAvailable ? <p>This execution log is unavailable.</p>
-        : resource.state.data.entries.length === 0 ? <p>This run has no log entries.</p>
+      !resource.state.data.storageAvailable ? <p className="work-meta">This execution log is unavailable.</p>
+        : resource.state.data.entries.length === 0 ? <p className="work-meta">This run has no log entries.</p>
           : <ol className="work-list trace-log">{resource.state.data.entries.map((entry, index) =>
             <li key={index} className="work-row work-row--stack">
               <time className="work-meta" dateTime={entry.timestamp}>{codeDate(entry.timestamp)}</time>
               <p className="work-prose mono">{entry.message}</p>
             </li>)}</ol>
     )}
+  </>
+}
+
+function ExecutionLogDialog({ token, companyId, span, onClose }: {
+  token: string; companyId: string; span: AgentTraceSpan; onClose: () => void
+}) {
+  return <Dialog title={`Execution log · ${span.agentName}`} className="trace-log-drawer" onClose={onClose}>
+    <ExecutionLogContent token={token} companyId={companyId} span={span} />
   </Dialog>
 }

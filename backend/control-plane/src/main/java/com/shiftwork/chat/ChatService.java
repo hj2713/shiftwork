@@ -17,6 +17,7 @@ import com.shiftwork.domain.ChatThreadKind;
 import com.shiftwork.domain.TaskPriority;
 import com.shiftwork.domain.TaskStatus;
 import com.shiftwork.run.RunService;
+import com.shiftwork.guardrails.OutputGuardrails;
 import com.shiftwork.security.OutputRedactor;
 import com.shiftwork.storage.StorageService;
 import com.shiftwork.task.TaskService;
@@ -252,15 +253,17 @@ public class ChatService {
 	@Transactional
 	public ChatMessage appendAgentMessage(UUID companyId, UUID threadId, UUID agentId, UUID replyToMessageId,
 		UUID runId, int hopDepth, String bodyText, List<ChatContentPart> contentParts, UUID handoffTargetAgentId) {
+		String safeBody = OutputGuardrails.sanitizeUserFacingText(redactor.redact(bodyText));
 		return repo.appendMessage(UUID.randomUUID(), companyId, threadId, ChatSenderKind.AGENT,
-			null, agentId, replyToMessageId, runId, hopDepth, redactor.redact(bodyText), contentParts, handoffTargetAgentId);
+			null, agentId, replyToMessageId, runId, hopDepth, safeBody, contentParts, handoffTargetAgentId);
 	}
 
 	@Transactional
 	public ChatRepository.ChatMessageResult appendAgentMessageIdempotent(UUID companyId, UUID threadId, UUID agentId,
 		UUID replyToMessageId, UUID runId, int hopDepth, String bodyText, String clientRequestId) {
+		String safeBody = OutputGuardrails.sanitizeUserFacingText(redactor.redact(bodyText));
 		return repo.appendMessageIdempotent(UUID.randomUUID(), companyId, threadId, ChatSenderKind.AGENT,
-			null, agentId, replyToMessageId, runId, hopDepth, redactor.redact(bodyText), List.of(), null, clientRequestId);
+			null, agentId, replyToMessageId, runId, hopDepth, safeBody, List.of(), null, clientRequestId);
 	}
 
 	@Transactional

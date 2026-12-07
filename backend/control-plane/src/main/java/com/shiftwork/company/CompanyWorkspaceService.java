@@ -219,6 +219,36 @@ public class CompanyWorkspaceService {
 		return result;
 	}
 
+	public String writeCompanyFile(UUID companyId, String relativePath, String content, String commitMessage) {
+		CompanyWorkspaceRecord record = ensureWorkspaceRow(companyId);
+		String branch = TextUtils.defaultIfBlank(record.defaultBranch(), "main");
+		String sha = workspaceManager.writeCompanyFile(companyId, record.companyName(), branch, relativePath, content, commitMessage);
+		if (!TextUtils.isBlank(sha)) {
+			workspaces.markReady(companyId, branch, sha,
+				record.initializedAt() == null ? Instant.now() : record.initializedAt());
+		}
+		return sha;
+	}
+
+	public String writeWorktreeSnapshot(UUID companyId, UUID runId) {
+		return workspaceManager.writeWorktreeSnapshot(companyId, runId);
+	}
+
+	public void restoreWorktreeSnapshot(UUID companyId, UUID runId, String treeSha) {
+		workspaceManager.restoreWorktreeSnapshot(companyId, runId, treeSha);
+	}
+
+	public void updateExternalGitHubBinding(UUID companyId, com.shiftwork.domain.WorkspaceMode mode,
+		String externalRemoteUrl, String externalRepoFullName) {
+		ensureWorkspaceRow(companyId);
+		workspaces.updateExternalBinding(companyId, mode, externalRemoteUrl, externalRepoFullName);
+	}
+
+	public byte[] readRunFile(UUID companyId, UUID runId, String refOrBranch, String relativePath) {
+		ensureWorkspaceRow(companyId);
+		return workspaceManager.readRunFile(companyId, runId, refOrBranch, relativePath);
+	}
+
 	public int pruneCompanyWorktrees(UUID companyId) {
 		Instant failedCutoff = Instant.now().minus(failedRetentionHours, ChronoUnit.HOURS);
 		Set<UUID> active = workspaces.findActiveRunningRunIds(companyId);

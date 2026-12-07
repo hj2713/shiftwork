@@ -95,6 +95,7 @@ export type RunFailureKind =
   | 'POLICY_OR_TIER_BLOCKED'
   | 'QUOTA_EXHAUSTED'
   | 'RATE_LIMITED_WINDOW'
+  | 'WATCHDOG_HALTED'
   | 'RETRYABLE_TRANSIENT'
   | 'CAPABILITY_UNSUPPORTED'
   | 'RUNNER_OFFLINE'
@@ -136,7 +137,7 @@ export type AgentTab =
   | 'budgets'    // Phase 2
   | 'comms'      // Phase 3
 
-export type SettingsSubSection = 'general' | 'connections' | 'runners' | 'team' | 'compliance'
+export type SettingsSubSection = 'general' | 'connections' | 'runners' | 'memory' | 'github' | 'team' | 'compliance'
 
 export type AppRoute =
   | { kind: 'root' }
@@ -768,6 +769,75 @@ export type TaskWorkProductSummary = {
   artifactCount?: number
 }
 
+export type WorkProductDiff = {
+  workProductId: string
+  branchName: string | null
+  baseCommitSha: string | null
+  commitSha: string | null
+  diffStat: TaskWorkProductDiffStat | null
+  patchText: string
+  truncated: boolean
+}
+
+export type WorkProductMerge = {
+  workProduct: TaskWorkProduct
+  targetBranch: string
+  mergeCommitSha: string | null
+  fastForward: boolean
+}
+
+export type RunPreviewSession = {
+  status: 'READY' | 'NO_ENTRY_FOUND'
+  entryUrl: string
+  expiresAt: string
+}
+
+export type ApproveAndMergeResult = {
+  merge: WorkProductMerge
+  reviewDecision: TaskReviewDecision | null
+  taskStatus: TaskStatus
+}
+
+export type VerificationStatus = 'NONE' | 'PENDING' | 'RUNNING' | 'PASSED' | 'FAILED'
+
+export type RunVerificationSummary = {
+  verificationStatus: VerificationStatus
+  evaluationStatus: VerificationStatus
+  verifiedInBrowser: boolean
+  latestVerification: {
+    status: VerificationStatus
+    consoleErrorCount: number
+    pageErrorCount: number
+    failedAssetCount: number
+    brokenImageCount: number
+    checks: Array<{
+      route: string
+      viewport: string
+      width: number
+      height: number
+      httpStatus: number
+      passed: boolean
+      consoleErrorCount: number
+      pageErrorCount: number
+      failedAssetCount: number
+      brokenImageCount: number
+      horizontalOverflow: boolean
+      screenshotArtifactId: string | null
+    }>
+  } | null
+  frozenContract: {
+    contractVersion: number
+    criteria: Array<{ id: string; title: string; description: string; required: boolean }>
+  } | null
+  evaluationRounds: Array<{
+    roundNumber: number
+    status: VerificationStatus
+    summary: string
+    criteriaResults: Array<{ criterionId: string; status: string; evidence: string; notes: string }>
+    findings: Array<{ severity: string; route: string; viewport: string; title: string; reproductionSteps: string }>
+  }>
+}
+
 export type TaskReviewOutcome = 'APPROVED' | 'CHANGES_REQUESTED'
 
 export type TaskReviewDecision = {
@@ -1064,6 +1134,60 @@ export type ChatTriggeredRun = {
   status: RunStatus
   hopDepth: number
   traceId: string
+}
+
+export type RouterDecision = {
+  id: string
+  threadId: string
+  messageId: string | null
+  taskId: string | null
+  action: 'IGNORE' | 'ANSWER_DIRECTLY' | 'ROUTE_TO_SUBSCRIBER' | 'DISPATCH_WORKER_RUN'
+  targetAgentId: string | null
+  triggeredRunId: string | null
+}
+
+export type ReferenceEntityType = 'TASK' | 'RUN' | 'THREAD' | 'MESSAGE' | 'COMMIT' | 'ARTIFACT' | 'DOCUMENT'
+export type ReferenceGraph = {
+  rootType: ReferenceEntityType
+  rootId: string
+  links: {
+    companyId: string
+    sourceType: ReferenceEntityType
+    sourceId: string
+    targetType: ReferenceEntityType
+    targetId: string
+  }[]
+}
+
+export type ThreadSubscription = {
+  companyId: string
+  agentId: string
+  mode: 'ACTIVE' | 'PAUSED' | 'MUTED'
+  ttlExpiresAt: string | null
+}
+
+export type FeatureMilestoneProgress = {
+  runId: string | null
+  taskId: string | null
+  items: {
+    id: string
+    description: string
+    steps: string[] | null
+    passes: boolean
+    verifiedCommitSha: string | null
+  }[]
+}
+
+export type SteeringCommand = {
+  runId: string
+  status: 'PENDING' | 'DELIVERED' | 'APPLIED' | 'CANCELLED'
+}
+
+export type SpeculativeSession = {
+  parentRunId: string
+  approvalId: string | null
+  status: 'RUNNING' | 'COMPLETED' | 'BLOCKED_MUTATION' | 'CANCELLED' | 'CONSUMED'
+  readOnlyEnforced: boolean
 }
 
 export type CancelChatRunsResponse = {

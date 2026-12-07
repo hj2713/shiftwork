@@ -3,7 +3,7 @@ import type { AgentTab, AppRoute, SettingsSubSection, WorkspaceSection } from '.
 
 const sections = new Set(['tasks', 'chat', 'agents', 'docs', 'settings', 'approvals', 'inbox', 'directory', 'org-chart'])
 const agentTabs = new Set(['overview', 'chat', 'identity', 'runtime', 'permissions', 'activity', 'runs', 'secrets', 'memory', 'costs', 'budgets', 'comms'])
-const settingsSections = new Set(['general', 'connections', 'runners', 'team', 'compliance'])
+const settingsSections = new Set(['general', 'connections', 'runners', 'memory', 'github', 'team', 'compliance'])
 const unknown: AppRoute = { kind: 'unknown' }
 
 const chatMessageFragment = '#message-'

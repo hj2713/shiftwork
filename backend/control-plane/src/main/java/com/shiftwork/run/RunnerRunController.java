@@ -41,6 +41,8 @@ import org.springframework.web.bind.annotation.RestController;
 class RunnerRunController {
 	private final RunService runs;
 	private final RunSpillService spills;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private Phase4HarnessService phase4Harness;
 
 	RunnerRunController(RunService runs) {
 		this(runs, null);
@@ -64,7 +66,14 @@ class RunnerRunController {
 		@NotBlank @Pattern(regexp = "status|token|tool_call|tool_result|artifact|warning|error") String eventType,
 		@NotBlank @Size(max = 65536) String payloadJson, @NotNull Instant occurredAt) {}
 	record Events(@NotNull @Size(min = 1, max = 50) List<@NotNull @Valid Event> events) {}
-	record EventAck(boolean cancelRequested) {}
+	record EventAck(
+		boolean cancelRequested,
+		List<com.shiftwork.domain.Phase4HarnessModels.SteeringCommand> steeringCommands
+	) {
+		EventAck(boolean cancelRequested) {
+			this(cancelRequested, List.of());
+		}
+	}
 	record Usage(ProviderKind provider, @Size(max = 120) String modelId,
 		@PositiveOrZero Long inputTokens, @PositiveOrZero Long cachedInputTokens, @PositiveOrZero Long outputTokens) {}
 	record WorkspaceOutcome(
@@ -93,7 +102,23 @@ class RunnerRunController {
 	@PostMapping("/api/runner/runs/{runId}/events")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	EventAck events(@AuthenticationPrincipal Principal runner, @PathVariable UUID runId, @Valid @RequestBody Events input) {
-		return new EventAck(runs.events(runner, runId, input.events()));
+		boolean cancelRequested = runs.events(runner, runId, input.events());
+		List<com.shiftwork.domain.Phase4HarnessModels.SteeringCommand> pending = phase4Harness == null
+			? List.of()
+			: phase4Harness.listPendingSteering(runId);
+		return new EventAck(cancelRequested, pending);
+	}
+
+	record SteerAckRequest(@jakarta.validation.constraints.NotEmpty @Size(max = 50) List<@NotNull UUID> commandIds) {}
+
+	@PostMapping("/api/runner/runs/{runId}/steer-ack")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void steerAck(@AuthenticationPrincipal Principal runner, @PathVariable UUID runId,
+		@Valid @RequestBody SteerAckRequest input) {
+		runs.requireActiveRunnerLease(runner, runId);
+		if (phase4Harness != null) {
+			phase4Harness.acknowledgeSteering(runId, input.commandIds());
+		}
 	}
 
 	record CreateSpillRequest(

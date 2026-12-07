@@ -141,6 +141,19 @@ class PostgresCompanyWorkspaceRepository implements CompanyWorkspaceRepository {
 			.getValues(0, UUID.class);
 	}
 
+	@Override
+	public void updateExternalBinding(UUID companyId, WorkspaceMode mode, String externalRemoteUrl, String externalRepoFullName) {
+		db.execute("""
+			update shiftwork_company.company_workspaces
+			set workspace_mode = ?,
+			    external_remote_url = ?,
+			    external_repo_full_name = ?,
+			    updated_at = current_timestamp
+			where company_id = ?
+			""", (mode == null ? WorkspaceMode.SHIFTWORK_MANAGED : mode).name(),
+			externalRemoteUrl, externalRepoFullName, companyId);
+	}
+
 	private static CompanyWorkspaceRecord mapRow(Record r) {
 		return new CompanyWorkspaceRecord(
 			r.get("company_id", UUID.class),
